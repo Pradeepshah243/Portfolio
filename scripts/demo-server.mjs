@@ -6,10 +6,23 @@ import {defaults,normalizeContent} from "../src/content.mjs";
 const store=resolve(".portfolio-demo"),statePath=resolve(store,"state.json"),mediaDir=resolve(store,"media");
 const mime={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","video/mp4":"mp4","video/webm":"webm"};
 const reverse=Object.fromEntries(Object.entries(mime).map(([type,ext])=>[ext,type]));
-const demoRecord=()=>({draft:null,published:normalizeContent(defaults),trips:[]});
+const seedRevision=2;
+const newProjectIds=new Set(["mmf-2083-website","mmf-management","personalvault","ceiling-calculator","ai-video-studio"]);
+const demoRecord=()=>({seedRevision,draft:null,published:normalizeContent(defaults),trips:[]});
+function migrateDemo(db){
+  if((db.seedRevision||0)>=seedRevision)return false;
+  for(const snapshot of [db.published,db.draft]){
+    if(!snapshot||!Array.isArray(snapshot.projects))continue;
+    const existing=new Set(snapshot.projects.map(p=>p?.id));
+    const missing=defaults.projects.filter(p=>newProjectIds.has(p.id)&&!existing.has(p.id));
+    snapshot.projects=[...structuredClone(missing),...snapshot.projects];
+  }
+  db.seedRevision=seedRevision;
+  return true;
+}
 let state;
 let saves=Promise.resolve();
-async function load(){if(state)return state;try{state=JSON.parse(await readFile(statePath,"utf8"));}catch(e){if(e.code!=="ENOENT")throw e;state=demoRecord()}return state;}
+async function load(){if(state)return state;try{state=JSON.parse(await readFile(statePath,"utf8"));}catch(e){if(e.code!=="ENOENT")throw e;state=demoRecord()}if(migrateDemo(state))await save();return state;}
 async function save(){const snapshot=JSON.stringify(state,null,2);saves=saves.catch(()=>{}).then(async()=>{await mkdir(store,{recursive:true});await writeFile(statePath+".tmp",snapshot);await rename(statePath+".tmp",statePath)});await saves;}
 function reply(res,code,data){res.writeHead(code,{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"});res.end(JSON.stringify(data));}
 async function body(req,max){let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>max)throw Error("File or request is too large.");chunks.push(chunk)}return Buffer.concat(chunks);}

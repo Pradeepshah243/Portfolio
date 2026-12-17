@@ -10,7 +10,7 @@ Requires Node.js 20+. No third-party frontend runtime dependencies.
 npm run dev
 ```
 
-Open http://127.0.0.1:4173/admin.html and click **Open Demo Dashboard**. No email or password is required. The public local preview is http://127.0.0.1:4173/. Draft, local publish, uploads and album changes stay in the ignored `.portfolio-demo/` directory on your computer. The demo server binds to loopback only and never connects to Supabase. The demo build is kept in `dist-demo/`; **never deploy that directory**.
+Open http://127.0.0.1:4173/admin.html and click **Open Demo Dashboard**. No email or password is required. The public local preview is http://127.0.0.1:4173/. Draft, local publish, uploads and album changes stay in the ignored `.portfolio-demo/` directory on your computer. Existing local demo data is migrated once to include the five new project entries without replacing edited entries, local drafts, or albums. The demo server binds to loopback only and never connects to Supabase. The demo build is kept in `dist-demo/`; **never deploy that directory**.
 
 ## Production build and secure owner preview
 
@@ -60,6 +60,6 @@ With a working Python Playwright Chromium installation and the preview server li
 
 ### Notes
 
-The profile uses the actual existing photograph, converted to a small WebP without changing the subject. Project cards lacking screenshots use clearly labelled custom typographic covers rather than stock photos or imitation screenshots. Upload real screenshots later through the CMS. New unverified projects and unsupported satisfaction claims were intentionally omitted. Profession dates are carried over from the existing public portfolio where appropriate; the exact start month and school passing year should be verified by the owner. The note content is generic technical material authored for this upgrade, not evidence of past publication.
+The profile uses the actual existing photograph, converted to a small WebP without changing the subject. Project cards lacking screenshots use clearly labelled custom typographic covers rather than stock photos or imitation screenshots. Upload real screenshots later through the CMS. Five recent projects are included with public-project, in-development, prototype or concept-prototype status. Private repositories and unverified demo URLs are not exposed; unsupported performance and satisfaction claims are omitted. If production CMS content has already been published, add the new projects through the owner dashboard rather than overwriting the published record. Profession dates are carried over from the existing public portfolio where appropriate; the exact start month and school passing year should be verified by the owner. The note content is generic technical material authored for this upgrade, not evidence of past publication.
 
 The contact form constructs a mailto draft. It does not collect messages or visitor location. The owner CMS uses an in-memory short-lived auth token and asks the owner to sign in again after a reload; it never stores passwords. A public image upload is immediately public, regardless of draft state. Use only approved public portfolio images. Do not deploy the old React password prompt or legacy unprotected travel function.

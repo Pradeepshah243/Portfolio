@@ -21,10 +21,10 @@ with sync_playwright() as p:
     errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(base,wait_until='networkidle')
     assert page.title().startswith('Pradeep Kumar Raut')
-    assert page.locator('.project-card:visible').count()==3
+    assert page.locator('.project-card:visible').count()==6
     page.screenshot(path='/tmp/pr-v2-desktop.png')
     page.get_by_role('button',name='All projects').click()
-    assert page.locator('.project-card:visible').count()==9
+    assert page.locator('.project-card:visible').count()==14
     page.get_by_role('button',name='Engineering',exact=True).click()
     assert page.locator('.project-card:visible').count()==4
     page.get_by_role('button',name='Project details').first.click()
@@ -71,9 +71,9 @@ with sync_playwright() as p:
     admin.get_by_role('button',name='Save draft').click()
     admin.get_by_text('Draft saved.',exact=False).wait_for()
     admin.get_by_role('button',name='Projects',exact=True).click()
-    assert admin.locator('details.record').count()==9
+    assert admin.locator('details.record').count()==14
     admin.get_by_role('button',name='Add item').click()
-    assert admin.locator('details.record').count()==10
+    assert admin.locator('details.record').count()==15
     admin.locator('details.record').last.locator('[data-key=title]').fill('New demo')
     admin.screenshot(path='/tmp/pr-v2-admin.png')
     admin.get_by_role('button',name='Save draft').click()
