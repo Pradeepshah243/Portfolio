@@ -7,3 +7,6 @@ dist/
 supabase/functions/make-server-b0d9ba53/
 supabase/functions/_shared/
 supabase/.temp/
+
+dist-demo/
+.portfolio-demo/

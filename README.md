@@ -2,9 +2,17 @@
 
 A lightweight, mobile-first personal brand and project portfolio with a protected owner CMS. This is a replacement for the old public UI; the existing Supabase key-value store and travel albums are retained. The old source remains in Git history. The new branch must be reviewed before any production deploy.
 
-## Local development
+## Local demo (no Supabase account needed)
 
 Requires Node.js 20+. No third-party frontend runtime dependencies.
+
+```sh
+npm run dev
+```
+
+Open http://127.0.0.1:4173/admin.html and click **Open Demo Dashboard**. No email or password is required. The public local preview is http://127.0.0.1:4173/. Draft, local publish, uploads and album changes stay in the ignored `.portfolio-demo/` directory on your computer. The demo server binds to loopback only and never connects to Supabase. The demo build is kept in `dist-demo/`; **never deploy that directory**.
+
+## Production build and secure owner preview
 
 ```sh
 npm test
@@ -13,7 +21,7 @@ npm run build
 npm run preview
 ```
 
-Open http://127.0.0.1:4173. Owner dashboard is /admin.html. The production artifact is `dist/`, including the static SEO homepage, media assets, robots.txt, sitemap and CNAME. Existing Pages deployment can publish this output to the same domain. The static homepage renders even if JavaScript or the content service fails.
+The production artifact is `dist/`, including the static SEO homepage, media assets, robots.txt, sitemap and CNAME. The owner dashboard is /admin.html and requires the real Supabase owner account. The production build excludes the mock API, demo banner and demo login. Existing Pages deployment can publish the reviewed production output to the same domain. The static homepage works even if JavaScript or the content service fails.
 
 ## What is included
 

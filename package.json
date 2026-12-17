@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "dev": "node scripts/build.mjs && node scripts/serve.mjs",
+    "dev": "node scripts/build.mjs --demo && node scripts/serve.mjs --demo",
     "preview": "node scripts/serve.mjs",
     "test": "node --test tests/*.test.mjs",
     "stage:function": "node scripts/stage-function.mjs",
-    "check": "node --check src/main.mjs && node --check src/admin.mjs && node --check src/content.mjs && node --check src/render.mjs && node --check src/api.mjs"
+    "check": "node --check src/main.mjs && node --check src/admin.mjs && node --check src/content.mjs && node --check src/render.mjs && node --check src/api.mjs && node --check src/demo-api.mjs && node --check scripts/demo-server.mjs && node --check scripts/build.mjs",
+    "build:demo": "node scripts/build.mjs --demo"
   },
   "engines": {
     "node": ">=20"
