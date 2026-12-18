@@ -27,22 +27,24 @@ with sync_playwright() as p:
     assert page.locator('.project-card:visible').count()==14
     page.get_by_role('button',name='Engineering',exact=True).click()
     assert page.locator('.project-card:visible').count()==4
-    page.get_by_role('button',name='Project details').first.click()
+    page.get_by_role('button',name='Read case study').first.click()
     assert page.locator('dialog').is_visible()
     page.keyboard.press('Escape')
     assert not page.locator('dialog').is_visible()
     page.get_by_role('button',name='Read note').first.click()
     assert page.locator('dialog').is_visible()
     page.get_by_role('button',name='Close dialog').click()
-    assert page.get_by_role('button',name='Empty album',exact=False).is_disabled()
+    page.get_by_role('button',name='Empty album',exact=False).click()
+    assert page.get_by_text('No photos in this album yet.').is_visible()
+    page.keyboard.press('Escape')
     page.get_by_role('button',name='Example album',exact=False).click()
     assert page.locator('.gallery-navigation').inner_text().find('1 / 2')>=0
     page.get_by_role('button',name='Next media').click()
     assert page.locator('.gallery-navigation').inner_text().find('2 / 2')>=0
     page.keyboard.press('Escape')
-    page.get_by_role('button',name='Switch to light theme').click()
-    assert page.locator('html').get_attribute('data-theme')=='light'
-    page.get_by_role('button',name='Switch to dark theme').click()
+    page.get_by_role('button',name='Show original color photograph').click()
+    assert page.locator('.photo-toggle').get_attribute('aria-pressed')=='true'
+    page.get_by_role('button',name='Show black and white photograph').click()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.get_by_role('button',name='Featured',exact=True).click()
     page.locator('#projects').scroll_into_view_if_needed();page.screenshot(path='/tmp/pr-v2-projects.png')
@@ -55,9 +57,9 @@ with sync_playwright() as p:
         if width==390:
             mobile.screenshot(path='/tmp/pr-v2-mobile.png')
             mobile.get_by_role('button',name='Open navigation').click()
-            assert mobile.get_by_role('navigation',name='Mobile navigation').is_visible()
-            mobile.get_by_role('navigation',name='Mobile navigation').get_by_text('Work',exact=True).click()
-            assert not mobile.get_by_role('navigation',name='Mobile navigation').is_visible()
+            assert mobile.get_by_role('navigation',name='Main navigation').is_visible()
+            mobile.get_by_role('navigation',name='Main navigation').get_by_text('Work',exact=True).click()
+            assert not mobile.get_by_role('navigation',name='Main navigation').is_visible()
         mobile.close()
     admin=browser.new_page(viewport={'width':1440,'height':900})
     admin.route('https://**/*',api)
@@ -66,7 +68,8 @@ with sync_playwright() as p:
     admin.get_by_label('Email address').fill('test@example.invalid')
     admin.get_by_label('Password').fill('TEST-MOCK-ONLY')
     admin.get_by_role('button',name='Sign in').click()
-    admin.get_by_role('heading',name='Portfolio dashboard').wait_for()
+    admin.get_by_role('heading',name='Publishing desk.').wait_for()
+    admin.get_by_role('button',name='Profile & contact',exact=True).click()
     admin.locator('#profile-0-headline').fill('Draft test')
     admin.get_by_role('button',name='Save draft').click()
     admin.get_by_text('Draft saved.',exact=False).wait_for()
@@ -79,5 +82,5 @@ with sync_playwright() as p:
     admin.get_by_role('button',name='Save draft').click()
     admin.get_by_text('Draft saved.',exact=False).wait_for()
     assert not errors,errors
-    print('PASS: desktop and mobile layouts (320/390/768/1024/1440), project filters, modal notes, gallery, empty state, theme, menu, mocked owner sign-in and CMS draft editing; zero JS exceptions.')
+    print('PASS: desktop and mobile layouts (320/390/768/1024/1440), project filters, modal notes, gallery, empty state, portrait reveal, menu, mocked owner sign-in and CMS draft editing; zero JS exceptions.')
     browser.close()

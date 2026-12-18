@@ -2,7 +2,7 @@ import http from "node:http";import {readFile,stat} from "node:fs/promises";impo
 const demo=process.argv.includes("--demo");
 const handleDemo=demo?(await import("./demo-server.mjs")).handleDemo:null;
 const port=Number(process.env.PORT)||4173;
-const root=resolve(demo?"dist-demo":"dist"), types={".html":"text/html; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".webp":"image/webp",".jpeg":"image/jpeg",".ico":"image/x-icon",".xml":"application/xml",".txt":"text/plain"};
+const root=resolve(demo?"dist-demo":"dist"), types={".html":"text/html; charset=utf-8",".mjs":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".webp":"image/webp",".jpeg":"image/jpeg",".ico":"image/x-icon",".xml":"application/xml",".txt":"text/plain",".ttf":"font/ttf",".jpg":"image/jpeg",".png":"image/png"};
 http.createServer(async(req,res)=>{try{
  const path=decodeURIComponent(new URL(req.url,"http://localhost").pathname);
  if(demo&&(path.startsWith("/__demo/")||path.startsWith("/images/demo/"))&&await handleDemo(req,res,path,port))return;

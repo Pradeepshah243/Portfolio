@@ -1,4 +1,4 @@
-# Pradeep Kumar Raut · Portfolio V2
+# Pradeep Kumar Raut · Portfolio V5
 
 A lightweight, mobile-first personal brand and project portfolio with a protected owner CMS. This is a replacement for the old public UI; the existing Supabase key-value store and travel albums are retained. The old source remains in Git history. The new branch must be reviewed before any production deploy.
 
@@ -25,13 +25,15 @@ The production artifact is `dist/`, including the static SEO homepage, media ass
 
 ## What is included
 
-- Founder-oriented home, optimized original profile photograph, actual repository links, responsive navigation, themes, filters and project case studies.
-- Original technical notes with working dialogs, credentials, official profile links, accessible travel gallery with empty/error states, and a contact email-draft form (no automatic sending).
+- Approved V5 editorial homepage, original grayscale-to-color portrait, project spotlight and filters, circular Travel Highlights with full-size media gallery, and publishing-desk overview.
+- Original technical notes with working dialogs, credentials, official profile links, accessible travel gallery with empty/error states, and direct email contact.
 - Static default content, sanitized remote content, private draft and publication, admin CRUD/reordering, media upload and legacy album editing.
 - Safe-by-default backend requiring a valid Supabase user and explicit owner allowlist for every mutation and admin read. The browser contains only the existing public anon key, not an owner password.
 - Legacy travel object paths are preserved and existing stored media URLs may be refreshed for albums on reads. Removing an album retains its data snapshot and media objects.
 
 ## IMPORTANT — deployment order, not yet live
+
+The approved V5 layout is connected to this project’s real Supabase API client, not to the private design-review site. Demo saves are isolated. Travel covers are assigned through existing stored-image URLs and storage paths; no album migration or overwrite is required.
 
 The new UI alone does **not** fix the already deployed old backend. Do not deploy the frontend while leaving the old privileged write routes exposed. All backend operations in the following checklist require the owner's existing Supabase project access. Do not place an owner password, service role key or access token into this repository.
 
@@ -62,4 +64,4 @@ With a working Python Playwright Chromium installation and the preview server li
 
 The profile uses the actual existing photograph, converted to a small WebP without changing the subject. Project cards lacking screenshots use clearly labelled custom typographic covers rather than stock photos or imitation screenshots. Upload real screenshots later through the CMS. Five recent projects are included with public-project, in-development, prototype or concept-prototype status. Private repositories and unverified demo URLs are not exposed; unsupported performance and satisfaction claims are omitted. If production CMS content has already been published, add the new projects through the owner dashboard rather than overwriting the published record. Profession dates are carried over from the existing public portfolio where appropriate; the exact start month and school passing year should be verified by the owner. The note content is generic technical material authored for this upgrade, not evidence of past publication.
 
-The contact form constructs a mailto draft. It does not collect messages or visitor location. The owner CMS uses an in-memory short-lived auth token and asks the owner to sign in again after a reload; it never stores passwords. A public image upload is immediately public, regardless of draft state. Use only approved public portfolio images. Do not deploy the old React password prompt or legacy unprotected travel function.
+The contact link opens an email draft. The website does not collect visitor location. The owner CMS uses an in-memory short-lived auth token and asks the owner to sign in again after a reload; it never stores passwords. A public image upload is immediately public, regardless of draft state. Use only approved public portfolio images. Do not deploy the old React password prompt or legacy unprotected travel function.
