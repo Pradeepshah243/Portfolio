@@ -78,3 +78,15 @@ dialog{background:#fbf9f2;color:var(--ink);border-radius:7px;border:1px solid va
 
 .admin-brand{white-space:nowrap;flex-shrink:0}.admin-brand>span:last-child{font-size:.83rem;color:var(--copper);font-weight:700}.admin-brand .edition-mark{font-size:43px;color:var(--ink)}
 @media(max-width:480px){.admin-brand{gap:7px}.admin-brand .edition-mark{font-size:36px}.admin-brand>span:last-child{font-size:.72rem}}
+
+/* Multi-account Drive storage stays within the established editorial design. */
+.drive-storage-list{display:grid;gap:12px;margin-top:20px}
+.drive-account{border:1px solid var(--line);padding:16px;border-radius:8px;display:grid;gap:10px;overflow-wrap:anywhere}
+.drive-account progress{width:100%;accent-color:#526941;height:10px}
+.drive-account p,.drive-account small{margin:0;color:var(--muted)}
+.drive-account .admin-actions{margin-top:4px}
+.drive-upload-choice{display:grid;gap:8px;margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:8px}
+.drive-upload-choice select{width:100%;min-height:44px}
+.drive-gallery-media{width:100%;display:grid;gap:8px;justify-items:center;background:#111311}
+.drive-gallery-media iframe{border:none;width:100%;height:min(52vh,480px);background:#111311}
+.drive-fallback{color:#fff;font-size:.85rem;text-decoration:underline;padding:9px 14px}
