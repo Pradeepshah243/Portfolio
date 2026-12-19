@@ -22,7 +22,7 @@ test("resource key metadata uses the documented header; no raw media URL without
  const value=file+"?resourcekey=0-test";
  assert.equal(driveMediaRequest(value,key),null);
  const req=driveMediaRequest(value,key,true);
- assert.equal(new URL(req.url).searchParams.get("fields"),"thumbnailLink");
+ assert.equal(new URL(req.url).searchParams.get("fields"),"thumbnailLink,size");
  assert.equal(req.headers["X-Goog-Drive-Resource-Keys"],id+"/0-test");
 });
 test("thumbnail URLs are limited to HTTPS Googleusercontent",()=>{
