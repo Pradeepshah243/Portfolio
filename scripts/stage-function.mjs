@@ -1,0 +1,10 @@
+import {mkdir,readFile,writeFile,cp} from "node:fs/promises";
+const destination="supabase/functions/make-server-b0d9ba53";
+await mkdir(destination,{recursive:true});
+await mkdir("supabase/functions/_shared",{recursive:true});
+await cp("src/content.mjs","supabase/functions/_shared/content.mjs");
+let code=await readFile("src/supabase/functions/server/index.tsx","utf8");
+code=code.replace('"../../../content.mjs"','"../_shared/content.mjs"');
+await writeFile(destination+"/index.ts",code);
+await cp("src/supabase/functions/server/kv_store.tsx",destination+"/kv_store.tsx");
+console.log("Edge Function staged. Review and deploy it over the existing function, not alongside it.");

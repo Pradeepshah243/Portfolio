@@ -1,0 +1,4 @@
+project_id = "portfolio-v2"
+[functions.make-server-b0d9ba53]
+verify_jwt = true
+entrypoint = "./functions/make-server-b0d9ba53/index.ts"
