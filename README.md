@@ -68,7 +68,7 @@ With a working Python Playwright Chromium installation and the preview server li
 
 The profile uses the actual existing photograph, converted to a small WebP without changing the subject. Project cards lacking screenshots use clearly labelled custom typographic covers rather than stock photos or imitation screenshots. Upload real screenshots later through the CMS. Five recent projects are included with public-project, in-development, prototype or concept-prototype status. Private repositories and unverified demo URLs are not exposed; unsupported performance and satisfaction claims are omitted. If production CMS content has already been published, add the new projects through the owner dashboard rather than overwriting the published record. Profession dates are carried over from the existing public portfolio where appropriate; the exact start month and school passing year should be verified by the owner. The note content is generic technical material authored for this upgrade, not evidence of past publication.
 
-The contact link opens an email draft. The website does not collect visitor location. The owner CMS uses an in-memory short-lived auth token and asks the owner to sign in again after a reload; it never stores passwords. A public image upload is immediately public, regardless of draft state. Use only approved public portfolio images. Do not deploy the old React password prompt or legacy unprotected travel function.
+The contact link opens an email draft. The website does not collect visitor location. The owner CMS uses an in-memory short-lived auth token and asks the owner to sign in again after a reload; it never stores passwords. Google Drive authorization opens a separate window so the dashboard session can remain active. If a browser blocks the popup, same-tab authorization falls back to signing in again. A public image upload is immediately public, regardless of draft state. Use only approved public portfolio images. Do not deploy the old React password prompt or legacy unprotected travel function.
 
 ## Multi-account Google Drive media (requires OAuth setup)
 
@@ -113,3 +113,5 @@ an account revokes app access without deleting previous files or changing their
 existing sharing permissions. Remove or unshare media in Google Drive explicitly
 if needed. Free storage is shared with Gmail and Google Photos, while quotas,
 sharing restrictions, and video streaming remain subject to Google limits.
+
+To test the popup and blocked-popup callback in a local Chromium browser with mock OAuth and API responses, run the preview server on port 4173 and then `python tests/drive_oauth_browser.py` (set CHROMIUM_PATH to a working Chromium executable). No real account or database is needed.
