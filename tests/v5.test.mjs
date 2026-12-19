@@ -21,7 +21,7 @@ test("spotlight escapes text and empty state is safe",()=>{
 test("real and local auth clients remain separate; owner guard is still present",()=>{
  const real=readFileSync(new URL("../src/api.mjs",import.meta.url),"utf8");
  const demo=readFileSync(new URL("../src/demo-api.mjs",import.meta.url),"utf8");
- const guard=readFileSync(new URL("../supabase/functions/make-server-b0d9ba53/index.ts",import.meta.url),"utf8");
+ const guard=readFileSync(new URL("../src/supabase/functions/server/index.tsx",import.meta.url),"utf8");
  assert.match(real,/auth\/v1\/token/);
  assert.doesNotMatch(real,/local-demo-only/);
  assert.match(demo,/local-demo-only/);

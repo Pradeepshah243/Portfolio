@@ -56,9 +56,13 @@ Use the Supabase CLI installed and authenticated by the owner. Keep platform JWT
 8. Build and publish the frontend only after the above tests pass. In the actual deployment repository, publish all contents of `dist/` (no private server code) to the established Pages source; preserve DNS and the custom domain. The source repo itself is not assumed to be the exact Pages publishing repo.
 9. Check desktop/mobile and Lighthouse, resume/certificate permissions, Cloudflare HTTPS/canonical redirects, cache rules and headers. Review SEO metadata if changing the public name, location or domain.
 
+### Draft save feedback
+
+The editor displays immediate Saving/Publishing feedback, an explicit saved button state, visible errors, and restores your last private draft after signing in. Changes made during an in-flight save remain unsaved rather than being overwritten.
+
 ### Browser smoke tests
 
-With a working Python Playwright Chromium installation and the preview server listening on port 4173, run `python tests/browser_smoke.py`. It intercepts API requests and uses mock album data and mock owner responses; it does not access the production database.
+With a working Python Playwright Chromium installation and the preview server listening on port 4173, run `python tests/browser_smoke.py`. It intercepts API requests and uses mock album data and mock owner responses; it does not access the production database. Run `python tests/admin_feedback.py` for the focused publishing-desk regression test, also using only mock HTTP responses.
 
 ### Notes
 

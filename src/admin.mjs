@@ -2,10 +2,29 @@ import {defaults,fields,normalizeContent,safeUrl} from "./content.mjs";
 import {esc,icon} from "./render.mjs";
 import {api,signIn,signOut} from "./api.mjs";
 let token=null, data=normalizeContent(defaults),active="overview",trips=[],editingTrip=null,dirty=false,backendReady=false;
+let savePhase="idle",saveInFlight=false,revision=0;
 const root=document.getElementById("admin");
 const tabs={overview:"Overview",projects:"Projects",profile:"Profile & contact",skills:"Skills",experience:"Experience",education:"Education",certificates:"Credentials",notes:"Journal",travel:"Travel gallery",socials:"Social links"};
 const longFields=new Set(["intro","about","description","detail","summary","body"]);
-const status=(message,state="info")=>{let x=document.getElementById("admin-status")||document.getElementById("login-status");if(!x)return;x.textContent=message;x.className="alert";x.dataset.state=state;x.hidden=false};
+const status=(message,state="info",saveFeedback=false)=>{let x=document.getElementById("admin-status")||document.getElementById("login-status");if(!x)return;x.textContent=message;x.className="alert";x.dataset.state=state;x.dataset.saveFeedback=String(saveFeedback);x.hidden=false};
+function syncSaveButtons(){
+ for(const b of root.querySelectorAll("[data-action=save-draft],[data-action=publish]")){
+  const isDraft=b.dataset.action==="save-draft";
+  const label=isDraft?"Save draft":"Publish changes";
+  b.setAttribute("aria-label",label);
+  b.disabled=saveInFlight;
+  b.dataset.saveState=dirty&&!saveInFlight&&["saved","published"].includes(savePhase)?"idle":savePhase;
+  b.textContent=isDraft?(saveInFlight&&savePhase==="saving"?"Saving…":!dirty&&["saved","published"].includes(savePhase)?"Draft saved ✓":label):(saveInFlight&&savePhase==="publishing"?"Publishing…":!dirty&&savePhase==="published"?"Published ✓":label);
+ }
+ const signout=root.querySelector("[data-action=logout]");if(signout)signout.disabled=saveInFlight;
+}
+function markDirty(){
+ revision++;dirty=true;
+ if(!saveInFlight){
+  const wasSaved=["saved","published"].includes(savePhase);savePhase="idle";
+  syncSaveButtons();if(wasSaved)status("Unsaved changes. Select Save draft to keep them private.","info",true);
+ }
+}
 function makeField(section,k,label,value,index){
  const id=section+"-"+index+"-"+k, name="field-"+k, bool=k==="featured", long=longFields.has(k);
  let input=bool?`<input id="${id}" data-key="${k}" name="${name}" type="checkbox" ${value?"checked":""}>`:long?`<textarea id="${id}" name="${name}" data-key="${k}" rows="${k==="body"?10:3}" maxlength="${k==="body"?18000:4000}">${esc(value)}</textarea>`:`<input id="${id}" data-key="${k}" name="${name}" value="${esc(value)}" type="${k==="email"?"email":"text"}" maxlength="${["photo","image","url","resume","repo","demo","github","linkedin","companyUrl"].includes(k)?5000:200}">`;
@@ -15,12 +34,12 @@ function makeField(section,k,label,value,index){
 function fieldPanel(section,v,index){return Object.entries(fields[section]).map(([k,title])=>makeField(section,k,title,v?.[k]??"",index)).join("")}
 function layout(){
  root.innerHTML=`<div class="admin-toolbar"><div><h1>Publishing desk.</h1><p>Manage the public story, projects and content of your portfolio.</p></div><div class="admin-actions"><button class="btn secondary" data-action="save-draft">Save draft</button><button class="btn primary" data-action="publish">Publish changes</button><button class="btn secondary" data-action="logout">Sign out</button></div></div><div id="admin-status" role="status" aria-live="polite" hidden></div><div class="admin-shell"><nav class="admin-nav" aria-label="Dashboard sections"><div class="desk-name">pr. Publishing Desk<small>Portfolio workspace</small></div>${Object.entries(tabs).map(([k,v])=>`<button type="button" data-tab="${k}" aria-current="${active===k}">${esc(v)}</button>`).join("")}</nav><section class="admin-card" id="editor"></section></div>`;
- showTab(active);
+ showTab(active);syncSaveButtons();
 }
 function showTab(tab){
  active=tab;root.querySelectorAll("[data-tab]").forEach(b=>b.setAttribute("aria-current",String(b.dataset.tab===tab)));
  const editor=document.getElementById("editor");if(!editor)return;
- if(tab==="overview"){const stats=[[data.projects.length,"Total projects"],[data.projects.filter(p=>p.featured).length,"Featured work"],[data.projects.filter(p=>p.status==="In development").length,"In development"],[data.certificates.length,"Credentials"]];editor.innerHTML=`<div class="admin-overview"><div class="admin-editor-title"><h2>Overview</h2><button class="btn primary" data-action="quick-project">New project</button></div><p class="subtle">Save private draft changes or publish them to the website.</p><div class="admin-overview-stat">${stats.map(([n,label])=>`<div><strong>${n}</strong><small>${label}</small></div>`).join("")}</div><div class="desk-overview-columns"><div class="desk-inventory"><h3>Project inventory</h3><div class="admin-overview-list">${data.projects.slice(0,5).map((v,i)=>`<div><span><strong>${esc(v.title)}</strong><br><small class="muted">${esc(v.category)} · ${esc(v.status)}</small></span><button class="btn secondary small" data-action="quick-edit" data-index="${i}">Edit</button></div>`).join("")}</div><button class="btn secondary small" data-tab="projects">View all projects</button></div><aside class="desk-publication"><h3>Publication</h3><div class="desk-snapshot"><div class="desk-snapshot-mark">pr.</div><h4>${esc(data.profile.name)}</h4><div class="desk-snapshot-intro"><img src="${esc(data.profile.photo)}" alt="Profile photo"><div><strong>${esc(data.profile.role)}</strong><p>Personal portfolio</p></div></div><div class="desk-snapshot-work">Selected work.</div></div><p class="subtle">Draft content is saved separately. Review before publishing.</p><a class="btn secondary small" href="/">Preview website</a><button class="btn primary small" data-action="publish">Publish changes</button><h3 style="margin-top:20px">Quick actions</h3><div class="quick-desk"><button class="btn secondary small" data-tab="profile">Update bio</button><button class="btn secondary small" data-action="quick-note">Write note</button><button class="btn secondary small" data-tab="travel">Travel albums</button></div></aside></div></div>`;return}
+ if(tab==="overview"){const stats=[[data.projects.length,"Total projects"],[data.projects.filter(p=>p.featured).length,"Featured work"],[data.projects.filter(p=>p.status==="In development").length,"In development"],[data.certificates.length,"Credentials"]];editor.innerHTML=`<div class="admin-overview"><div class="admin-editor-title"><h2>Overview</h2><button class="btn primary" data-action="quick-project">New project</button></div><p class="subtle">Save private draft changes or publish them to the website.</p><div class="admin-overview-stat">${stats.map(([n,label])=>`<div><strong>${n}</strong><small>${label}</small></div>`).join("")}</div><div class="desk-overview-columns"><div class="desk-inventory"><h3>Project inventory</h3><div class="admin-overview-list">${data.projects.slice(0,5).map((v,i)=>`<div><span><strong>${esc(v.title)}</strong><br><small class="muted">${esc(v.category)} · ${esc(v.status)}</small></span><button class="btn secondary small" data-action="quick-edit" data-index="${i}">Edit</button></div>`).join("")}</div><button class="btn secondary small" data-tab="projects">View all projects</button></div><aside class="desk-publication"><h3>Publication</h3><div class="desk-snapshot"><div class="desk-snapshot-mark">pr.</div><h4>${esc(data.profile.name)}</h4><div class="desk-snapshot-intro"><img src="${esc(data.profile.photo)}" alt="Profile photo"><div><strong>${esc(data.profile.role)}</strong><p>Personal portfolio</p></div></div><div class="desk-snapshot-work">Selected work.</div></div><p class="subtle">Draft content is saved separately. Review before publishing.</p><a class="btn secondary small" href="/">Preview website</a><button class="btn primary small" data-action="publish">Publish changes</button><h3 style="margin-top:20px">Quick actions</h3><div class="quick-desk"><button class="btn secondary small" data-tab="profile">Update bio</button><button class="btn secondary small" data-action="quick-note">Write note</button><button class="btn secondary small" data-tab="travel">Travel albums</button></div></aside></div></div>`;syncSaveButtons();return}
  if(tab==="travel"){renderTravelAdmin();return}
  if(tab==="profile"){editor.innerHTML='<div class="admin-editor-title"><h2>Profile & contact</h2></div><p>Changes remain in a draft until you publish. Verify dates, URLs and professional claims.</p><div class="admin-fields" data-section="profile">'+fieldPanel("profile",data.profile,0)+'</div>';return;}
  const records=data[tab]||[];
@@ -32,7 +51,7 @@ root.addEventListener("change",async e=>{
  const input=e.target;if(input.matches("[data-upload-asset]")&&input.files?.length){
   const k=input.dataset.uploadAsset;const index=Number(input.closest("[data-record]")?.dataset.record);const target=active==="profile"?data.profile:data[active]?.[index];if(!target)return;
   const form=new FormData();form.append("file",input.files[0]);
-  input.disabled=true;status("Uploading public image…");try{const result=await api("/portfolio/upload",{method:"POST",token,body:form,form:true});if(!safeUrl(result.url))throw Error("Invalid image URL");target[k]=result.url;dirty=true;const field=input.closest(".field").querySelector("[data-key]");field.value=result.url;status("Image uploaded. Save or publish the draft to display it.","success")}catch(err){status(err.message,"error")}finally{input.disabled=false;input.value=""}
+  input.disabled=true;status("Uploading public image…");try{const result=await api("/portfolio/upload",{method:"POST",token,body:form,form:true});if(!safeUrl(result.url))throw Error("Invalid image URL");target[k]=result.url;markDirty();const field=input.closest(".field").querySelector("[data-key]");field.value=result.url;status("Image uploaded. Save or publish the draft to display it.","success")}catch(err){status(err.message,"error")}finally{input.disabled=false;input.value=""}
  }
  if(input.matches("[data-travel-upload]")&&input.files?.length&&editingTrip){
   const type=input.dataset.travelUpload;const target=editingTrip;const files=[...input.files];input.disabled=true;status("Uploading travel media…");try{for(const f of files){const form=new FormData();form.append("file",f);form.append("highlightId",target.id);form.append("type",type);const result=await api("/travel/upload",{method:"POST",token,body:form,form:true});if(type==="cover"){target.cover=result.url;target.coverStoragePath=result.storagePath}else{target.photos.push({src:result.url,type:result.type,storagePath:result.storagePath,caption:""});}}renderTravelAdmin();status("Media uploaded. Save the album to make changes visible.","success");}catch(err){status(err.message,"error")}finally{input.disabled=false}
@@ -45,29 +64,44 @@ function renderTravelAdmin(){const editor=document.getElementById("editor");if(!
 }
 function setBusy(b,value){if(b)b.disabled=value}
 root.addEventListener("click",async e=>{
- const b=e.target.closest("button");if(!b||b.closest("form"))return;const action=b.dataset.action;
+ const b=e.target.closest("button");if(!b||b.closest("form")||saveInFlight)return;const action=b.dataset.action;
  if(b.dataset.tab){if(editingTrip&&b.dataset.tab!=="travel"&&!confirm("Leave the travel editor without saving?"))return;editingTrip=null;showTab(b.dataset.tab);if(active==="travel"){try{await loadTrips()}catch(err){status(err.message,"error")}}return}
  if(!action)return;const index=Number(b.dataset.index);
  if(action==="quick-project"||action==="quick-note"){showTab(action==="quick-project"?"projects":"notes");document.querySelector("[data-action=add-record]").click();return}
  if(action==="quick-edit"){showTab("projects");root.querySelectorAll("details[data-record]")[index].open=true;return}
- if(action==="add-record"){let obj=Object.fromEntries(Object.keys(fields[active]).map(k=>[k,k==="featured"?false:""]));if("id" in obj)obj.id="item-"+crypto.randomUUID().slice(0,8);data[active].push(obj);dirty=true;showTab(active);root.querySelector("details:last-of-type").open=true;return}
- if(action==="remove-record"){if(confirm("Remove this item from the draft? It will remain public until you publish.")){data[active].splice(index,1);dirty=true;showTab(active)}return}
- if(action==="move-up"||action==="move-down"){const to=index+(action==="move-up"?-1:1);if(to>=0&&to<data[active].length){[data[active][index],data[active][to]]=[data[active][to],data[active][index]];dirty=true;showTab(active)}return}
+ if(action==="add-record"){let obj=Object.fromEntries(Object.keys(fields[active]).map(k=>[k,k==="featured"?false:""]));if("id" in obj)obj.id="item-"+crypto.randomUUID().slice(0,8);data[active].push(obj);markDirty();showTab(active);root.querySelector("details:last-of-type").open=true;return}
+ if(action==="remove-record"){if(confirm("Remove this item from the draft? It will remain public until you publish.")){data[active].splice(index,1);markDirty();showTab(active)}return}
+ if(action==="move-up"||action==="move-down"){const to=index+(action==="move-up"?-1:1);if(to>=0&&to<data[active].length){[data[active][index],data[active][to]]=[data[active][to],data[active][index]];markDirty();showTab(active)}return}
  if(action==="add-trip"){editingTrip={id:"trip-"+crypto.randomUUID(),title:"",date:"",location:"",cover:"",photos:[],existing:false};renderTravelAdmin();return}
  if(action==="edit-trip"){editingTrip={...structuredClone(trips[index]),photos:Array.isArray(trips[index].photos)?structuredClone(trips[index].photos):[],existing:true};renderTravelAdmin();return}
  if(action==="cancel-trip"){if(confirm("Discard unsaved album edits?")){editingTrip=null;renderTravelAdmin()}return}
  if(action==="use-cover"){const photo=editingTrip?.photos[index];if(!photo||photo.type==="video")return;editingTrip.cover=photo.src;editingTrip.coverStoragePath=photo.storagePath||"";renderTravelAdmin();status("Cover selected. Save the album to update its public highlight.","success");return}
  if(action==="remove-media"){editingTrip.photos.splice(index,1);renderTravelAdmin();return}
  if(action==="logout"){if(dirty&&!confirm("Sign out and discard unsaved edits?"))return;await signOut(token);token=null;location.reload();return}
+ if(action==="save-draft"||action==="publish"){
+  const publishing=action==="publish";
+  if(publishing&&!confirm("Publish your current portfolio draft to the public website?"))return;
+  const clean=normalizeContent(data),saveRevision=revision;
+  let draftWritten=false;
+  saveInFlight=true;savePhase=publishing?"publishing":"saving";syncSaveButtons();
+  status(publishing?"Publishing your portfolio…":"Saving your private draft…","info",true);
+  try{
+   await api("/portfolio/draft",{method:"PUT",token,body:{content:clean}});draftWritten=true;
+   if(publishing)await api("/portfolio/publish",{method:"POST",token});
+   const changed=revision!==saveRevision;
+   if(!changed){data=clean;dirty=false;savePhase=publishing?"published":"saved";if(active==="overview")showTab(active)}
+   else{savePhase="idle";dirty=true}
+   status((publishing?"Published successfully. Visitors will see these changes on refresh.":"Draft saved. Public content has not changed.")+(changed?" Newer edits are still unsaved.":""),"success",true);
+  }catch(err){
+   savePhase=draftWritten?"saved":"error";
+   if(draftWritten&&revision===saveRevision){data=clean;dirty=false}
+   status((publishing&&draftWritten?"Draft saved, but publication failed: ":"Save failed: ")+err.message,"error",true);
+  }finally{saveInFlight=false;syncSaveButtons()}
+  return;
+ }
  setBusy(b,true);
  try{
-  if(action==="save-draft"||action==="publish"){
-   const clean=normalizeContent(data);
-   if(action==="publish"&&!confirm("Publish your current portfolio draft to the public website?"))return;
-   await api("/portfolio/draft",{method:"PUT",token,body:{content:clean}});
-   if(action==="publish")await api("/portfolio/publish",{method:"POST",token});
-   data=clean;dirty=false;status(action==="publish"?"Published successfully. Visitors will see these changes on refresh.":"Draft saved. Public content has not changed.","success");showTab(active);
-  }else if(action==="refresh-trips"){await loadTrips();status("Albums refreshed.","success")}
+  if(action==="refresh-trips"){await loadTrips();status("Albums refreshed.","success")}
   else if(action==="save-trip"){
    const t=editingTrip;if(!t.title.trim()||!t.location.trim()||!t.date.trim())throw Error("Enter title, location and date.");
    const endpoint=t.existing?"/travel/highlights/"+encodeURIComponent(t.id):"/travel/highlights";
@@ -76,5 +110,5 @@ root.addEventListener("click",async e=>{
  }catch(err){status(err.message,"error")}finally{setBusy(b,false)}
 });
 root.addEventListener("submit",async e=>{if(e.target.id!=="login-form")return;e.preventDefault();const form=e.target,button=form.querySelector("button"),f=new FormData(form);setBusy(button,true);status("Signing in…");
- try{const session=await signIn(f.get("email"),f.get("password"));form.querySelector("[type=password]").value="";const result=await api("/portfolio/admin",{token:session});token=session;backendReady=true;data=normalizeContent(result.draft||result.published||defaults);layout();status("Signed in. Edits are private until published.","success")}catch(err){token=null;form.querySelector("[type=password]").value="";status(err.message+" If the new backend has not been deployed, contact the site owner.","error")}finally{setBusy(button,false)}});
+ try{const session=await signIn(f.get("email"),f.get("password"));form.querySelector("[type=password]").value="";const result=await api("/portfolio/admin",{token:session});token=session;backendReady=true;data=normalizeContent(result.draft||result.published||defaults);savePhase=result.draft?"saved":"idle";layout();status(result.draft?"Signed in. Your saved draft has been restored.":"Signed in. Edits are private until published.","success")}catch(err){token=null;form.querySelector("[type=password]").value="";status(err.message+" If the new backend has not been deployed, contact the site owner.","error")}finally{setBusy(button,false)}});
 window.addEventListener("beforeunload",e=>{if(dirty||editingTrip){e.preventDefault();e.returnValue=""}});
