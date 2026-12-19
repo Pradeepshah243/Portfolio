@@ -28,3 +28,18 @@ test("real and local auth clients remain separate; owner guard is still present"
  assert.match(guard,/authClient\.auth\.getUser\(token\)/);
  assert.match(guard,/ownerIds\.has\(result\.data\.user\.id\)/);
 });
+
+test("public and owner pages share refreshed V5 browser branding",()=>{
+ const build=readFileSync(new URL("../scripts/build.mjs",import.meta.url),"utf8");
+ assert.match(build,/favicon-v5\.ico/);
+ assert.match(build,/favicon-v5\.png/);
+ assert.match(build,/apple-touch-icon-v5\.png/);
+ assert.doesNotMatch(build,/>PR<span>/);
+ assert.match(build,/class="edition-brand admin-brand"/);
+ const png=readFileSync(new URL("../public/images/misc/favicon-v5.png",import.meta.url));
+ const ico=readFileSync(new URL("../public/images/misc/favicon-v5.ico",import.meta.url));
+ assert.equal(png.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+ assert.equal(ico.subarray(0,4).toString("hex"),"00000100");
+ assert.deepEqual(readFileSync(new URL("../public/favicon.ico",import.meta.url)),ico);
+ assert.deepEqual(readFileSync(new URL("../public/images/misc/favicon.ico",import.meta.url)),ico);
+});

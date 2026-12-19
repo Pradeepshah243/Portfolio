@@ -75,3 +75,6 @@ dialog{background:#fbf9f2;color:var(--ink);border-radius:7px;border:1px solid va
 .admin-page .btn[data-action="save-draft"][data-save-state="saved"],.admin-page .btn[data-action="save-draft"][data-save-state="published"]{background:#e5eee1;border-color:#8fad91;color:#244a30}
 .admin-page .btn[disabled][data-action="save-draft"],.admin-page .btn[disabled][data-action="publish"]{cursor:wait;opacity:.7}
 @media(max-width:760px){.admin-page #admin-status[data-save-feedback="true"]{top:73px}}
+
+.admin-brand{white-space:nowrap;flex-shrink:0}.admin-brand>span:last-child{font-size:.83rem;color:var(--copper);font-weight:700}.admin-brand .edition-mark{font-size:43px;color:var(--ink)}
+@media(max-width:480px){.admin-brand{gap:7px}.admin-brand .edition-mark{font-size:36px}.admin-brand>span:last-child{font-size:.72rem}}
