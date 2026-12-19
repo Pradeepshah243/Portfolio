@@ -53,12 +53,26 @@ async function refreshUrl(path:any,current:any){
   return safeUrl(current);
 }
 function legacyPath(raw:any,id:string){try{const u=new URL(raw);if(u.origin!==sbUrl)return "";const mark="/storage/v1/object/sign/"+travelBucket+"/";if(!u.pathname.startsWith(mark))return "";const path=decodeURIComponent(u.pathname.slice(mark.length));return validPath(path)&&path.startsWith(id+"/")?path:""}catch{return ""}}
+// Public album derivatives are immutable, small, and tied to the exact album/Drive file.
+function previewPath(value:any,albumId:string,driveId:string,kind:"preview"|"thumb"){
+  if(typeof value!=="string"||!validId(albumId)||!driveReference("https://drive.google.com/file/d/"+driveId+"/view"))return "";
+  const prefix="travel-previews/"+albumId+"/"+driveId+"/";
+  return value.startsWith(prefix)&&new RegExp("^[a-f0-9-]{36}-"+kind+"\\.(?:jpg|webp)$","i").test(value.slice(prefix.length))?value:"";
+}
+function previewFields(p:any,albumId:string,driveId:string,owner=false){
+  const result:Record<string,string>={};
+  for(const kind of ["preview","thumb"] as const){
+    const path=previewPath(p[kind+"Path"],albumId,driveId,kind);
+    if(path){result[kind]=supabase.storage.from(publicBucket).getPublicUrl(path).data.publicUrl;if(owner)result[kind+"Path"]=path}
+  }
+  return result;
+}
 async function cleanTrip(raw:any,owner=false){
   if(!raw||!validId(raw.id))return null;
   const id=raw.id,coverPath=validPath(raw.coverStoragePath)&&raw.coverStoragePath.startsWith(id+"/")?raw.coverStoragePath:legacyPath(raw.cover,id);
   const photos=await Promise.all((Array.isArray(raw.photos)?raw.photos:[]).filter((p:any)=>p&&typeof p==="object").slice(0,250).map(async(p:any)=>{
     const drive=p.provider==="drive"?driveReference(p.src):null;
-    if(drive)return {src:drive.view,caption:bounded(p.caption,1000),type:p.type==="video"?"video":"image",provider:"drive",...(owner&&validId(p.driveAccountId)?{driveAccountId:p.driveAccountId}:{})};
+    if(drive)return {src:drive.view,caption:bounded(p.caption,1000),type:p.type==="video"?"video":"image",provider:"drive",...previewFields(p,id,drive.id,owner),...(owner&&validId(p.driveAccountId)?{driveAccountId:p.driveAccountId}:{})};
     if(p.provider==="drive")return {src:"",caption:"",type:"image"};
     const path=validPath(p.storagePath)&&p.storagePath.startsWith(id+"/")?p.storagePath:legacyPath(p.src,id);
     const src=await refreshUrl(path,p.src||p.url);
@@ -72,7 +86,7 @@ function tripInput(input:any,id:string,old:any={}){
   const coverStoragePath=validPath(input.coverStoragePath)&&input.coverStoragePath.startsWith(id+"/")?input.coverStoragePath:"";
   const photos=(Array.isArray(input.photos)?input.photos:[]).filter((p:any)=>p&&typeof p==="object").slice(0,250).map((p:any)=>{
     const type=p.type==="video"?"video":"image",caption=bounded(p.caption,1000);
-    if(p.provider==="drive"){const ref=driveReference(p.src);return ref?{src:ref.view,type,caption,provider:"drive",...(validId(p.driveAccountId)?{driveAccountId:p.driveAccountId}:{})}:{src:"",storagePath:""}}
+    if(p.provider==="drive"){const ref=driveReference(p.src);return ref?{src:ref.view,type,caption,provider:"drive",...Object.fromEntries((["preview","thumb"] as const).map(kind=>[kind+"Path",previewPath(p[kind+"Path"],id,ref.id,kind)]).filter(([,path])=>path)),...(validId(p.driveAccountId)?{driveAccountId:p.driveAccountId}:{})}:{src:"",storagePath:""}}
     return {src:safeUrl(p.src),type,caption,storagePath:validPath(p.storagePath)&&p.storagePath.startsWith(id+"/")?p.storagePath:""};
   }).filter((p:any)=>p.src||p.storagePath);
   return {id,title,location,date,cover:safeUrl(input.cover),coverStoragePath,photos,createdAt:old.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};
@@ -88,7 +102,7 @@ app.get(prefix+"/portfolio/admin",async c=>{const [draft,published]=await Promis
 app.put(prefix+"/portfolio/draft",async c=>{let body;try{body=await readJSON(c,500000)}catch{return problem(c,400,"Invalid or oversized content.")}if(!body?.content||typeof body.content!=="object"||Array.isArray(body.content))return problem(c,400,"Invalid portfolio content.");await kv.set(contentKeys.draft,normalizeContent(body.content));return c.json({success:true});});
 app.post(prefix+"/portfolio/publish",async c=>{const draft=await kv.get(contentKeys.draft);if(!draft)return problem(c,400,"No draft to publish.");const previous=await kv.get(contentKeys.published);if(previous)await kv.set("portfolio:v2:previous",previous);await kv.set(contentKeys.published,normalizeContent(draft));return c.json({success:true});});
 app.get(prefix+"/travel/highlights",async c=>c.json({success:true,highlights:await getTrips(false),driveBrowserKey:driveBrowserKey(Deno.env.get("PORTFOLIO_GOOGLE_BROWSER_KEY"))}));
-app.get(prefix+"/travel/admin",async c=>c.json({success:true,highlights:await getTrips(true)}));
+app.get(prefix+"/travel/admin",async c=>c.json({success:true,highlights:await getTrips(true),driveBrowserKey:driveBrowserKey(Deno.env.get("PORTFOLIO_GOOGLE_BROWSER_KEY"))}));
 app.get(prefix+"/travel/highlights/:id",async c=>{const id=c.req.param("id");if(!validId(id))return problem(c,400,"Invalid album.");const t=await cleanTrip(await kv.get("travel:highlight:"+id));return t?c.json({success:true,highlight:t}):problem(c,404,"Album not found.");});
 app.post(prefix+"/travel/highlights",async c=>{let body;try{body=await readJSON(c,700000)}catch{return problem(c,400,"Invalid album data.")}const trip=tripInput(body,body.id);if(!trip)return problem(c,400,"Title, location, date and a valid identifier are required.");if(await kv.get("travel:highlight:"+trip.id))return problem(c,409,"Album already exists.");await kv.set("travel:highlight:"+trip.id,trip);return c.json({success:true});});
 app.put(prefix+"/travel/highlights/:id",async c=>{const id=c.req.param("id");if(!validId(id))return problem(c,400,"Invalid album.");const old=await kv.get("travel:highlight:"+id);if(!old)return problem(c,404,"Album not found.");let body;try{body=await readJSON(c,700000)}catch{return problem(c,400,"Invalid album data.")}const trip=tripInput(body,id,old);if(!trip)return problem(c,400,"Invalid album data.");await kv.set("travel:highlight:"+id,trip);return c.json({success:true});});
@@ -103,6 +117,27 @@ const magic={
 async function validateFile(file:any,imagesOnly:boolean){if(!(file instanceof File)||file.size===0)return null;const info=magic[file.type as keyof typeof magic];if(!info||(imagesOnly&&!file.type.startsWith("image/")))return null;const video=file.type.startsWith("video/");if(file.size>(video?30:10)*1024*1024)return null;const head=new Uint8Array(await file.slice(0,16).arrayBuffer());return info.test(head)?info:null;}
 app.post(prefix+"/portfolio/upload",async c=>{if(Number(c.req.header("content-length")||0)>11*1024*1024)return problem(c,413,"Image too large.");const form=await c.req.formData();const file=form.get("file");const info=await validateFile(file,true);if(!info)return problem(c,400,"Choose JPEG, PNG or WebP under 10 MB.");const path="portfolio/"+crypto.randomUUID()+"."+info.ext;const {error}=await supabase.storage.from(publicBucket).upload(path,file as File,{contentType:(file as File).type,upsert:false});if(error)return problem(c,500,"Image upload failed. Check the storage configuration.");return c.json({success:true,url:supabase.storage.from(publicBucket).getPublicUrl(path).data.publicUrl});});
 app.post(prefix+"/travel/upload",async c=>{if(Number(c.req.header("content-length")||0)>32*1024*1024)return problem(c,413,"Media too large.");const form=await c.req.formData();const file=form.get("file"),id=form.get("highlightId"),type=form.get("type");if(!validId(id)||!["cover","photo"].includes(String(type)))return problem(c,400,"Invalid upload.");const info=await validateFile(file,type==="cover");if(!info)return problem(c,400,"Unsupported media or file too large.");const path=id+"/"+crypto.randomUUID()+"."+info.ext;const {error}=await supabase.storage.from(travelBucket).upload(path,file as File,{contentType:(file as File).type,upsert:false});if(error)return problem(c,500,"Upload failed.");const url=await refreshUrl(path,"");if(!url)return problem(c,500,"Media URL unavailable.");return c.json({success:true,url,storagePath:path,type:(file as File).type.startsWith("video/")?"video":"image"});});
+app.post(prefix+"/travel/preview",async c=>{
+  if(Number(c.req.header("content-length")||0)>400*1024)return problem(c,413,"Preview too large.");
+  const form=await c.req.formData(),id=form.get("highlightId"),source=form.get("driveUrl");
+  const ref=driveReference(source);
+  if(!validId(id)||!ref)return problem(c,400,"Invalid album or Drive file.");
+  const preview=form.get("preview"),thumb=form.get("thumb");
+  const valid=async(file:any,limit:number)=>{
+    if(!(file instanceof File)||file.size>limit||!["image/jpeg","image/webp"].includes(file.type))return null;
+    return await validateFile(file,true);
+  };
+  const previewInfo=await valid(preview,260*1024),thumbInfo=await valid(thumb,30*1024);
+  if(!previewInfo||!thumbInfo)return problem(c,400,"Invalid optimized preview or thumbnail.");
+  const base="travel-previews/"+id+"/"+ref.id+"/"+crypto.randomUUID();
+  const previewPathValue=base+"-preview."+previewInfo.ext,thumbPathValue=base+"-thumb."+thumbInfo.ext;
+  const upload=async(path:string,file:File)=>supabase.storage.from(publicBucket).upload(path,file,{contentType:file.type,cacheControl:"31536000",upsert:false});
+  const result=await upload(previewPathValue,preview as File);
+  if(result.error)return problem(c,500,"Preview storage failed.");
+  const small=await upload(thumbPathValue,thumb as File);
+  if(small.error){await supabase.storage.from(publicBucket).remove([previewPathValue]);return problem(c,500,"Thumbnail storage failed.");}
+  return c.json({success:true,previewPath:previewPathValue,thumbPath:thumbPathValue,...previewFields({previewPath:previewPathValue,thumbPath:thumbPathValue},String(id),ref.id)});
+});
 registerDriveRoutes(app,prefix,{env:(name:string)=>Deno.env.get(name),kv,consume:async(key:string)=>{
   const {data,error}=await supabase.from("kv_store_b0d9ba53").delete().eq("key",key).select("value").maybeSingle();
   if(error)throw Error("Cannot consume authorization state");
