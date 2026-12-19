@@ -102,3 +102,11 @@ dialog{background:#fbf9f2;color:var(--ink);border-radius:7px;border:1px solid va
 .thumb-placeholder{display:grid;place-items:center;grid-area:1/1}
 .thumb-play{position:absolute;bottom:3px;left:3px;border-radius:4px;background:#242720c9;color:white;font-size:10px;line-height:1;padding:5px}
 .album-thumbs{overscroll-behavior-inline:contain;touch-action:pan-x}
+
+/* Progressive previews preserve the album layout while full quality loads. */
+.drive-native-stage{position:relative;isolation:isolate}
+.drive-native-stage.has-preview{padding:0}
+.drive-native-stage .drive-instant-preview{position:absolute;inset:0;object-fit:contain;z-index:0}
+.drive-native-stage.has-preview .drive-load-status{position:absolute;bottom:10px;right:10px;z-index:1;background:#242720b8;border-radius:5px;padding:6px 10px;font-size:.72rem;line-height:1.3}
+.drive-native-stage .drive-media-error{display:flex;flex-direction:column;align-items:center;gap:10px;position:relative;z-index:2;border-radius:8px;background:#242720e8;padding:16px;font-size:.9rem}
+.album-thumb{contain:layout paint}
