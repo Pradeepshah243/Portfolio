@@ -149,16 +149,59 @@ function warmOptimizedPreview(item,priority="low"){
 function mountOptimizedPhoto(stage,item,ref){
   let disposed=false,childCleanup=()=>{};
   const status=document.createElement("span");status.className="drive-load-status";status.textContent="Loading photo…";stage.append(status);
-  // Fetch the compact 1600px version only. Never download the Drive original unless requested.
-  const fallback=()=>{if(disposed||!stage.isConnected)return;stage.replaceChildren();childCleanup=mountDriveMedia(stage,item,ref)};
+  // The optimized photo is the default. Only download the original on explicit request.
   warmOptimizedPreview(item,"high").then(image=>{
     if(disposed||!stage.isConnected)return;
-    if(!image){fallback();return}
-    const photo=image.cloneNode(false);photo.alt=item.caption||gallery.title;photo.className="drive-native-media";
-    const full=document.createElement("button");full.type="button";full.className="gallery-full-resolution";full.textContent="Full resolution";full.addEventListener("click",()=>{if(!disposed)fallback()});
-    stage.replaceChildren(photo,full);warmNextPhoto(stage,item);
+    if(!image){stage.replaceChildren();childCleanup=mountDriveMedia(stage,item,ref);return}
+    childCleanup=mountPhotoResolution(stage,item,ref,image);
+    warmNextPhoto(stage,item);
   });
   return ()=>{disposed=true;childCleanup()};
+}
+function mountPhotoResolution(stage,item,ref,optimized){
+  let disposed=false,original=null,deadline,phase="preview";
+  const photo=optimized.cloneNode(false);photo.alt=item.caption||gallery.title;photo.className="drive-native-media";
+  const actions=document.createElement("div");actions.className="gallery-photo-actions";
+  const note=document.createElement("span");note.className="gallery-photo-status";note.setAttribute("role","status");note.hidden=true;
+  const buttons=document.createElement("div");buttons.className="gallery-photo-buttons";
+  const full=document.createElement("button");full.type="button";full.className="gallery-full-resolution";full.textContent="Full resolution";
+  const view=document.createElement("a");view.className="gallery-full-resolution";view.href=ref.view;view.target="_blank";view.rel="noopener noreferrer";view.textContent="Open original in Drive";view.hidden=true;
+  buttons.append(full,view);actions.append(note,buttons);stage.replaceChildren(photo,actions);
+  function resetOriginal(){
+    clearTimeout(deadline);
+    if(original){original.onload=null;original.onerror=null;original.removeAttribute("src");original=null}
+  }
+  function fail(){
+    if(disposed||phase!=="loading")return;
+    resetOriginal();phase="failed";
+    // The already visible optimized image stays intact on every failure.
+    note.textContent="Original unavailable. Optimized photo shown.";note.hidden=false;
+    full.disabled=false;full.textContent="Retry original";view.hidden=false;
+  }
+  function loadOriginal(){
+    if(disposed||!stage.isConnected||phase==="loading")return;
+    if(phase==="original"){
+      stage.replaceChildren(photo,actions);resetOriginal();phase="preview";note.hidden=true;view.hidden=true;full.textContent="Full resolution";return
+    }
+    phase="loading";note.textContent="Loading full resolution…";note.hidden=false;view.hidden=true;
+    full.disabled=true;full.textContent="Loading…";
+    const request=driveMediaRequest(item.src,browserDriveKey);
+    if(!request){fail();return}
+    original=new Image();original.decoding="async";original.referrerPolicy="strict-origin-when-cross-origin";original.fetchPriority="high";
+    const candidate=original;
+    candidate.onload=()=>{
+      if(disposed||phase!=="loading"||original!==candidate||!stage.isConnected)return;
+      if(!candidate.naturalWidth){fail();return}
+      clearTimeout(deadline);candidate.onload=null;candidate.onerror=null;
+      // Keep the loaded original node rather than triggering another network request.
+      candidate.alt=photo.alt;candidate.className=photo.className;stage.replaceChildren(candidate,actions);phase="original";note.hidden=true;view.hidden=false;
+      full.disabled=false;full.textContent="Optimized view";
+    };
+    candidate.onerror=fail;
+    deadline=setTimeout(fail,12000);candidate.src=request.url;
+  }
+  full.addEventListener("click",loadOriginal);
+  return ()=>{disposed=true;resetOriginal();full.removeEventListener("click",loadOriginal)};
 }
 function mountDriveMedia(stage,item,ref){
   if(!browserDriveKey)return drivePreview(stage,ref,item);
