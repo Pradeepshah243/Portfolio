@@ -4,7 +4,7 @@ import { api } from './api.mjs';
 import { driveReference, driveBrowserKey, driveMediaRequest, driveThumbnailUrl } from './drive-media.mjs';
 let content=normalizeContent(defaults), filter="Featured", tripList=[], gallery=null, galleryIndex=0, opener, selectedProject="solutions-path";
 let browserDriveKey="", thumbObserver, albumObserver, activeGallery=null, galleryDirection=1, galleryCleanup=()=>{};
-const thumbnailCache=new Map();
+const thumbnailCache=new Map(),optimizedCache=new Map();
 // Keep just one warm original; all other speculative requests are small thumbnails.
 let warmOriginal=null, warmTimer;
 const main=document.getElementById("main");
@@ -47,14 +47,14 @@ function showModal(title,html,button){
 const link=(url,label)=>safeUrl(url)?'<a class="btn secondary" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+" "+icon("external",16)+"</a>":"";
 function showProject(id,button){const p=content.projects.find(x=>x.id===id);if(!p)return;gallery=null;showModal(p.title,'<span class="overline">'+esc(p.category)+" · "+esc(p.status)+'</span><h3 style="margin-top:9px">'+esc(p.summary)+'</h3><p>'+esc(p.detail)+'</p><p><strong>Technologies:</strong> '+esc(p.stack)+'</p><div class="modal-actions">'+link(p.demo,"Live website")+link(p.repo,"Source code")+'</div>',button);}
 function showNote(id,button){const n=content.notes.find(x=>x.id===id);if(!n)return;gallery=null;showModal(n.title,'<span class="overline">'+esc(n.category)+'</span><p style="margin-top:12px">'+esc(n.summary)+'</p><p>'+esc(n.body)+'</p>',button);}
-function normalizeTrips(raw){return (Array.isArray(raw)?raw:[]).slice(0,100).filter(x=>x&&typeof x==="object"&&typeof x.title==="string"&&x.title.trim()).map((x,i)=>({id:String(x.id||i),title:x.title.trim().slice(0,150),date:String(x.date||"").slice(0,80),location:String(x.location||"").slice(0,100),cover:safeUrl(typeof x.cover==="string"?x.cover:x.cover?.src),photos:(Array.isArray(x.photos)?x.photos:[]).filter(p=>p&&(p.provider==="drive"?driveReference(p.src):safeUrl(p.src||p.url))).slice(0,250).map(p=>({src:p.provider==="drive"?driveReference(p.src).view:safeUrl(p.src||p.url),provider:p.provider==="drive"?"drive":"supabase",type:p.type==="video"?"video":"image",caption:typeof p.caption==="string"?p.caption.slice(0,1000):""}))}));}
+function normalizeTrips(raw){return (Array.isArray(raw)?raw:[]).slice(0,100).filter(x=>x&&typeof x==="object"&&typeof x.title==="string"&&x.title.trim()).map((x,i)=>({id:String(x.id||i),title:x.title.trim().slice(0,150),date:String(x.date||"").slice(0,80),location:String(x.location||"").slice(0,100),cover:safeUrl(typeof x.cover==="string"?x.cover:x.cover?.src),photos:(Array.isArray(x.photos)?x.photos:[]).filter(p=>p&&(p.provider==="drive"?driveReference(p.src):safeUrl(p.src||p.url))).slice(0,250).map(p=>({src:p.provider==="drive"?driveReference(p.src).view:safeUrl(p.src||p.url),provider:p.provider==="drive"?"drive":"supabase",preview:p.provider==="drive"?safeUrl(p.preview):"",thumb:p.provider==="drive"?safeUrl(p.thumb):"",type:p.type==="video"?"video":"image",caption:typeof p.caption==="string"?p.caption.slice(0,1000):""}))}));}
 function monthYear(value){const m=/^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(value);if(!m||Number(m[2])<1||Number(m[2])>12)return value;return new Intl.DateTimeFormat("en",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(Date.UTC(Number(m[1]),Number(m[2])-1,1)))}
 function renderTravel(){
   const grid=document.getElementById("travel-grid"),status=document.getElementById("travel-status");if(!grid)return;
   status.textContent=tripList.length?"":"No travel albums published yet.";
   document.getElementById("travel-hint").hidden=!tripList.length;grid.replaceChildren();
   albumObserver?.disconnect();
-  if("IntersectionObserver" in window&&browserDriveKey){albumObserver=new IntersectionObserver((entries,observer)=>{for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);const trip=tripList[Number(entry.target.dataset.travel)];const first=trip?.photos.find(p=>p.provider==="drive");if(first)warmThumbnail(first)}},{rootMargin:"250px 0px",threshold:0.01})}
+  if("IntersectionObserver" in window&&browserDriveKey){albumObserver=new IntersectionObserver((entries,observer)=>{for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);const trip=tripList[Number(entry.target.dataset.travel)];const first=trip?.photos.find(p=>p.provider==="drive");if(first){warmThumbnail(first);warmOptimizedPreview(first)}}},{rootMargin:"250px 0px",threshold:0.01})}
   for(const [i,t] of tripList.entries()){
     const button=document.createElement("button");button.type="button";button.className="album-card";button.dataset.travel=String(i);button.setAttribute("aria-label","Open "+t.title+" album");
     const cover=t.cover||t.photos.find(p=>p.type==="image"&&p.provider!=="drive")?.src;
@@ -72,14 +72,14 @@ function drivePreview(stage,ref,item){
 }
 // Metadata and decoded small previews share an expiring, bounded in-memory cache.
 function thumbnailEntry(item,priority="low"){
-  const request=driveMediaRequest(item.src,browserDriveKey,true);
-  if(!request)return null;
+  const direct=item.thumb||item.preview,request=direct?null:driveMediaRequest(item.src,browserDriveKey,true);
+  if(!direct&&!request)return null;
   const cached=thumbnailCache.get(item.src);
   if(cached&&cached.until>Date.now()){
     thumbnailCache.delete(item.src);thumbnailCache.set(item.src,cached);return cached;
   }
   const entry={until:Date.now()+600000,promise:null,image:null,pendingImage:null,priority};
-  entry.promise=fetch(request.url,{headers:request.headers,referrerPolicy:"strict-origin-when-cross-origin",signal:AbortSignal.timeout(12000),priority})
+  entry.promise=direct?Promise.resolve({url:direct,size:0}):fetch(request.url,{headers:request.headers,referrerPolicy:"strict-origin-when-cross-origin",signal:AbortSignal.timeout(12000),priority})
     .then(r=>r.ok?r.json():null).then(data=>({url:driveThumbnailUrl(data?.thumbnailLink),size:Number(data?.size)||0})).catch(()=>({url:"",size:0}))
     .then(info=>{if(!info.url)entry.until=Date.now()+30000;return info});
   if(thumbnailCache.size>=80)thumbnailCache.delete(thumbnailCache.keys().next().value);
@@ -116,6 +116,7 @@ function warmNextPhoto(stage,item){
   for(const p of [next,other])if(p?.provider==="drive")warmThumbnail(p);
   // Never prefetch video originals, respect data-saving/slow connections, and cap one photo at 4 MB.
   const connection=navigator.connection;
+  if(next?.preview){warmOptimizedPreview(next);return}
   if(item.type!=="image"||next?.provider!=="drive"||next.type!=="image"||connection?.saveData||/2g|3g/.test(connection?.effectiveType||""))return;
   const byteLimit=innerWidth<=750&&!connection?2*1024*1024:4*1024*1024; // A smaller budget on mobile browsers without network information.
   const request=driveMediaRequest(next.src,browserDriveKey),entry=thumbnailEntry(next);
@@ -129,6 +130,34 @@ function warmNextPhoto(stage,item){
     image.onerror=()=>{if(warmOriginal===record)warmOriginal=null};
     image.src=request.url;
   },250);
+}
+function warmOptimizedPreview(item,priority="low"){
+  if(!item?.preview)return Promise.resolve(null);
+  const cached=optimizedCache.get(item.preview);
+  if(cached){optimizedCache.delete(item.preview);optimizedCache.set(item.preview,cached);if(priority==="high")cached.image.fetchPriority=priority;return cached.promise}
+  const image=new Image();image.decoding="async";image.fetchPriority=priority;
+  const entry={image,promise:null};
+  entry.promise=new Promise(resolve=>{
+    const done=ok=>{clearTimeout(timer);image.onload=null;image.onerror=null;if(!ok)optimizedCache.delete(item.preview);resolve(ok?image:null)};
+    const timer=setTimeout(()=>done(false),15000);
+    image.onload=()=>done(image.naturalWidth>0);image.onerror=()=>done(false);image.src=item.preview;
+  });
+  if(optimizedCache.size>=6)optimizedCache.delete(optimizedCache.keys().next().value);
+  optimizedCache.set(item.preview,entry);return entry.promise;
+}
+function mountOptimizedPhoto(stage,item,ref){
+  let disposed=false,childCleanup=()=>{};
+  const status=document.createElement("span");status.className="drive-load-status";status.textContent="Loading photo…";stage.append(status);
+  // Fetch the compact 1600px version only. Never download the Drive original unless requested.
+  const fallback=()=>{if(disposed||!stage.isConnected)return;stage.replaceChildren();childCleanup=mountDriveMedia(stage,item,ref)};
+  warmOptimizedPreview(item,"high").then(image=>{
+    if(disposed||!stage.isConnected)return;
+    if(!image){fallback();return}
+    const photo=image.cloneNode(false);photo.alt=item.caption||gallery.title;photo.className="drive-native-media";
+    const full=document.createElement("button");full.type="button";full.className="gallery-full-resolution";full.textContent="Full resolution";full.addEventListener("click",()=>{if(!disposed)fallback()});
+    stage.replaceChildren(photo,full);warmNextPhoto(stage,item);
+  });
+  return ()=>{disposed=true;childCleanup()};
 }
 function mountDriveMedia(stage,item,ref){
   if(!browserDriveKey){drivePreview(stage,ref,item);return ()=>{}}
@@ -148,7 +177,7 @@ function mountDriveMedia(stage,item,ref){
     status.remove();stage.append(actions);
   };
   // Small preview and full-resolution image load in parallel; retain a visible photo while the original downloads.
-  warmThumbnail(item,"high").then(image=>{
+  (item.preview?warmOptimizedPreview(item,"high"):warmThumbnail(item,"high")).then(image=>{
     if(!image||disposed||finished||!stage.isConnected)return;
     previewImage=image.cloneNode(false);previewImage.className="drive-instant-preview";previewImage.alt="";previewImage.setAttribute("aria-hidden","true");
     stage.classList.add("has-preview");stage.insertBefore(previewImage,stage.firstChild);
@@ -214,14 +243,14 @@ function drawGallery(button){
   holder.innerHTML=media;
   const caption=modalContent.querySelector(".gallery-caption");caption.textContent=item.caption;caption.hidden=!item.caption;
   modalContent.querySelector(".gallery-position").textContent=(galleryIndex+1)+" / "+gallery.photos.length;
-  if(ref)galleryCleanup=mountDriveMedia(holder.querySelector(".drive-native-stage"),item,ref);
+  if(ref)galleryCleanup=item.preview&&item.type==="image"?mountOptimizedPhoto(holder.querySelector(".drive-native-stage"),item,ref):mountDriveMedia(holder.querySelector(".drive-native-stage"),item,ref);
   else{setImageFallback(holder);galleryCleanup=()=>{const video=holder.querySelector("video");if(video){video.removeAttribute("src");video.load()}}}
   const strip=modalContent.querySelector(".album-thumbs");if(!strip)return;
   for(const b of strip.querySelectorAll("button"))b.setAttribute("aria-pressed",String(Number(b.dataset.galleryIndex)===galleryIndex));
   const selected=strip.querySelector('[aria-pressed="true"]');
   if(selected){const outer=strip.getBoundingClientRect(),inner=selected.getBoundingClientRect();if(inner.left<outer.left)strip.scrollLeft+=inner.left-outer.left-5;else if(inner.right>outer.right)strip.scrollLeft+=inner.right-outer.right+5}
   const photos=gallery.photos,n=photos.length;
-  for(const p of [photos[(galleryIndex+1)%n],photos[(galleryIndex-1+n)%n]])if(p?.provider==="drive")warmThumbnail(p);
+  for(const p of [photos[(galleryIndex+1)%n],photos[(galleryIndex-1+n)%n]])if(p?.provider==="drive"){warmThumbnail(p);warmOptimizedPreview(p)}
 }
 main.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.filter!==undefined)applyFilter(b.dataset.filter);else if(b.dataset.selectProject){selectProject(b.dataset.selectProject);if(innerWidth<=750)document.getElementById("projectSpotlight").scrollIntoView({block:"start",behavior:"smooth"})}else if(b.classList.contains("photo-toggle")){const state=b.classList.toggle("is-color");b.setAttribute("aria-pressed",String(state));b.setAttribute("aria-label",state?"Show black and white photograph":"Show original color photograph");b.querySelector(".photo-reveal-label").textContent=state?"View in black & white":"View in color"}else if(b.dataset.case)showProject(b.dataset.case,b);else if(b.dataset.note)showNote(b.dataset.note,b);else if(b.dataset.travel!==undefined){gallery=tripList[Number(b.dataset.travel)];galleryIndex=0;if(gallery?.cover){try{const url=new URL(gallery.cover,location.origin);const match=gallery.photos.findIndex(photo=>{const u=new URL(photo.src,location.origin);return u.origin===url.origin&&u.pathname===url.pathname});if(match>=0)galleryIndex=match}catch{}}drawGallery(b)}});
 dialog.addEventListener("click",e=>{const b=e.target.closest("button");if(b?.dataset.prev!==undefined){galleryIndex--;drawGallery()}else if(b?.dataset.next!==undefined){galleryIndex++;drawGallery()}else if(b?.dataset.galleryIndex!==undefined){galleryIndex=Number(b.dataset.galleryIndex);drawGallery()}else if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}});
