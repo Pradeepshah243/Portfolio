@@ -4,19 +4,26 @@ import {api,signIn,signOut} from "./api.mjs";
 import {runTravelUploadBatch,ALBUM_LIMIT} from "./travel-upload.mjs";
 import {driveReference} from "./drive-media.mjs";
 import {prepareDriveFile,directDriveUpload} from "./drive-client.mjs";
+import {readOAuthReturn,waitForOAuthPopup,relayOAuthReturn} from "./drive-oauth.mjs";
 let token=null, data=normalizeContent(defaults),active="overview",trips=[],editingTrip=null,dirty=false,backendReady=false;
 let savePhase="idle",saveInFlight=false,revision=0;
 let travelUploadInFlight=false,travelUploadReport=null,driveChoice="supabase",driveState={configured:false,accounts:[]},driveLoaded=false,driveBusy=false,driveBytes=null;
-let pendingDrive=null;
+let pendingDrive=null,drivePopupCancel=null,stopDriveRelay=null;
+const root=document.getElementById("admin");
 if(typeof location!=="undefined"){
- const params=new URLSearchParams(location.search);
- if(params.has("code")&&params.has("state"))pendingDrive={code:params.get("code"),state:params.get("state")};
- if(pendingDrive||params.has("error")){
+ const params=new URLSearchParams(location.search),returned=readOAuthReturn(location.search);
+ if(returned||params.has("error")){
   history.replaceState(null,"",location.pathname+location.hash);
-  if(pendingDrive)document.querySelector(".admin-login p").textContent="Google authorization returned. Sign in as owner to finish connecting your Drive.";
+  if(returned?.code)pendingDrive={code:returned.code,state:returned.state};
+  const paragraph=document.querySelector(".admin-login p");
+  if(paragraph)paragraph.textContent=returned?.error?"Google connection was cancelled. Return to the open dashboard.":pendingDrive?"Returning to your open dashboard. If it is not available, sign in here to finish connecting your Drive.":"Google connection was cancelled.";
+  if(returned)stopDriveRelay=relayOAuthReturn(window,returned,()=>{
+   pendingDrive=null;
+   if(root)root.innerHTML='<div class="admin-card"><h2>Google authorization returned</h2><p>Return to your owner dashboard to see the connection result. You can close this window.</p></div>';
+   try{window.close()}catch{}
+  });
  }
 }
-const root=document.getElementById("admin");
 const tabs={overview:"Overview",projects:"Projects",profile:"Profile & contact",skills:"Skills",experience:"Experience",education:"Education",certificates:"Credentials",notes:"Journal",travel:"Travel gallery",drive:"Media storage",socials:"Social links"};
 const longFields=new Set(["intro","about","description","detail","summary","body"]);
 const status=(message,state="info",saveFeedback=false)=>{let x=document.getElementById("admin-status")||document.getElementById("login-status");if(!x)return;x.textContent=message;x.className="alert";x.dataset.state=state;x.dataset.saveFeedback=String(saveFeedback);x.hidden=false};
@@ -118,7 +125,7 @@ function renderDrive(){
  editor.innerHTML=`<div class="admin-editor-title"><h2>Media storage</h2><button class="btn secondary small" data-action="drive-refresh">Refresh</button></div>
  <p>Connect your own Google accounts for large photos and videos. Covers and existing media remain on Supabase. Each connected account has its own storage quota.</p>
  <div class="drive-account"><strong>Supabase storage</strong><small>Existing media and cover images · photos up to 10 MB · video up to 30 MB</small></div>
- <div class="admin-editor-title" style="margin-top:24px"><h3>Google Drive accounts (${accounts.length})</h3><button class="btn primary small" data-action="drive-connect" ${driveState.configured?"":"disabled"}>Connect Google account</button></div>
+ <div class="admin-editor-title" style="margin-top:24px"><h3>Google Drive accounts (${accounts.length})</h3>${drivePopupCancel?'<button class="btn secondary small" data-action="drive-cancel">Cancel connection</button>':`<button class="btn primary small" data-action="drive-connect" ${driveState.configured?"":"disabled"}>Connect Google account</button>`}</div>
  ${!driveLoaded?"<p>Checking connection setup…</p>":!driveState.configured?"<p>Automatic Google Drive connections require the portfolio OAuth configuration. You can still add a public Drive file link to any travel album.</p>":""}
  <div class="drive-storage-list">${accounts.map(a=>{const q=a.quota,percentage=q?.limit?Math.max(0,Math.min(100,(Number(q.usage)||0)/q.limit*100)):null;return `<div class="drive-account"><strong>${esc(a.name||"Google account")}</strong><small>${esc(a.email)}</small><p>${a.needsReconnect?"Reconnect required":q?`${byteLabel(q.usage)} used of ${byteLabel(q.limit)}`:"Storage usage unavailable"}</p>${percentage===null?"":`<progress max="100" value="${percentage}" aria-label="Used storage"></progress>`}<div class="admin-actions">${a.needsReconnect?'<button class="btn secondary small" data-action="drive-connect">Reconnect</button>':""}<button class="btn secondary small danger-btn" data-action="drive-disconnect" data-account="${esc(a.id)}">Disconnect</button></div></div>`}).join("")||"<p>No Google accounts connected.</p>"}</div>
  <p>Only files you intentionally upload through this portfolio are shared. Disconnecting does not erase media or remove public-sharing links previously created.</p>`;
@@ -138,7 +145,9 @@ function renderTravelAdmin(){const editor=document.getElementById("editor");if(!
 }
 function setBusy(b,value){if(b)b.disabled=value}
 root.addEventListener("click",async e=>{
- const b=e.target.closest("button");if(!b||b.closest("form")||saveInFlight||travelUploadInFlight||driveBusy)return;const action=b.dataset.action;
+ const b=e.target.closest("button");if(!b||b.closest("form")||saveInFlight||travelUploadInFlight)return;const action=b.dataset.action;
+ if(action==="drive-cancel"){drivePopupCancel?.();return}
+ if(driveBusy)return;
  if(b.dataset.tab){if(editingTrip&&b.dataset.tab!=="travel"&&!confirm("Leave the travel editor without saving?"))return;editingTrip=null;travelUploadReport=null;showTab(b.dataset.tab);if(active==="drive"){await loadDrive()}if(active==="travel"){try{await Promise.all([loadTrips(),loadDrive()]);renderTravelAdmin()}catch(err){status(err.message,"error")}}return}
  if(!action)return;const index=Number(b.dataset.index);
  if(action==="quick-project"||action==="quick-note"){showTab(action==="quick-project"?"projects":"notes");document.querySelector("[data-action=add-record]").click();return}
@@ -163,9 +172,24 @@ root.addEventListener("click",async e=>{
  if(action==="drive-refresh"){driveBusy=true;setBusy(b,true);try{await loadDrive()}finally{driveBusy=false;setBusy(b,false)}return}
  if(action==="drive-connect"){
   if(dirty||editingTrip){status("Save your current draft or album before connecting Google Drive.","error");return}
+  // Open synchronously so browsers do not block the popup after the API request.
+  const popup=window.open("about:blank","_blank","popup,width=540,height=720");
   driveBusy=true;setBusy(b,true);
-  try{const result=await api("/drive/connect/start",{method:"POST",token});const url=new URL(result.url);if(url.origin!=="https://accounts.google.com")throw Error("Invalid authorization link.");location.assign(url.href)}
-  catch(err){status(err.message,"error")}finally{driveBusy=false;setBusy(b,false)}
+  try{
+   if(popup)try{popup.document.title="Connect Google Drive";popup.document.body.textContent="Preparing secure Google connection…"}catch{}
+   const result=await api("/drive/connect/start",{method:"POST",token});
+   const url=new URL(result.url);
+   if(url.origin!=="https://accounts.google.com"||url.pathname!=="/o/oauth2/v2/auth")throw Error("Invalid authorization link.");
+   if(!popup){status("Popup blocked. You may need to sign in again after Google authorization.","info");location.assign(url.href);return}
+   const connection=waitForOAuthPopup(window,popup,url.searchParams.get("state"));
+   drivePopupCancel=connection.cancel;renderDrive();status("Complete Google authorization in the new window. Keep this dashboard open.","info");
+   popup.location.href=url.href;
+   const authorization=await connection.promise;
+   drivePopupCancel=null;renderDrive();status("Finishing Google Drive connection…","info");
+   await api("/drive/connect/complete",{method:"POST",token,body:authorization});
+   await loadDrive();status("Google Drive account connected.","success");
+  }catch(err){status(err.message,"error")}
+  finally{drivePopupCancel=null;driveBusy=false;setBusy(b,false);try{popup?.close()}catch{}renderDrive()}
   return;
  }
  if(action==="drive-disconnect"){
@@ -206,6 +230,6 @@ root.addEventListener("click",async e=>{
 });
 root.addEventListener("submit",async e=>{if(e.target.id!=="login-form")return;e.preventDefault();const form=e.target,button=form.querySelector("button"),f=new FormData(form);setBusy(button,true);status("Signing in…");
  try{const session=await signIn(f.get("email"),f.get("password"));form.querySelector("[type=password]").value="";const result=await api("/portfolio/admin",{token:session});token=session;backendReady=true;data=normalizeContent(result.draft||result.published||defaults);savePhase=result.draft?"saved":"idle";layout();status(result.draft?"Signed in. Your saved draft has been restored.":"Signed in. Edits are private until published.","success");
- if(pendingDrive){const authorization=pendingDrive;pendingDrive=null;showTab("drive");try{await api("/drive/connect/complete",{method:"POST",token,body:authorization});await loadDrive();status("Google Drive account connected.","success")}catch(err){await loadDrive();status(err.message,"error")}}
+ if(pendingDrive){stopDriveRelay?.();const authorization=pendingDrive;pendingDrive=null;showTab("drive");try{await api("/drive/connect/complete",{method:"POST",token,body:authorization});await loadDrive();status("Google Drive account connected.","success")}catch(err){await loadDrive();status(err.message,"error")}}
  }catch(err){token=null;form.querySelector("[type=password]").value="";status(err.message+" If the new backend has not been deployed, contact the site owner.","error")}finally{setBusy(button,false)}});
 window.addEventListener("beforeunload",e=>{if(dirty||editingTrip){e.preventDefault();e.returnValue=""}});

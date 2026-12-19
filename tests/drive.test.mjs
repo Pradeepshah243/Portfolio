@@ -15,7 +15,7 @@ function fixture(configured=true){
  const kv={get:async k=>structuredClone(db.get(k)),set:async(k,v)=>db.set(k,structuredClone(v)),del:async k=>db.delete(k),getByPrefix:async prefix=>[...db].filter(([k])=>k.startsWith(prefix)).map(([,v])=>structuredClone(v))};
  const consume=async k=>{const value=db.get(k);db.delete(k);return value};
  const env=name=>configured?({PORTFOLIO_GOOGLE_CLIENT_ID:"test-client",PORTFOLIO_GOOGLE_CLIENT_SECRET:"test-secret",PORTFOLIO_DRIVE_TOKEN_KEY:KEY}[name]):undefined;
- let corrupt=false,quota=100000000,clock=1000000000;
+ let corrupt=false,quota=100000000,clock=1000000000,aboutError=null;
  const fetcher=async(url,opts={})=>{
   calls.push({url,opts});
   const u=new URL(url),body=opts.body,j=v=>Response.json(v),identity=(opts.headers?.Authorization||"").endsWith("-two")?"two":"one";
@@ -25,6 +25,7 @@ function fixture(configured=true){
    return j({access_token:"access-"+id,refresh_token:"refresh-"+id,scope:SCOPE});
   }
   if(u.pathname==="/revoke")return j({});
+  if(u.pathname.endsWith("/about")&&aboutError)return Response.json({error:{errors:[{reason:aboutError}],message:"test-private-error-details"}},{status:403});
   if(u.pathname.endsWith("/about"))return j({user:{permissionId:identity,emailAddress:identity+"@example.test",displayName:identity},storageQuota:{usage:"100",limit:String(quota)}});
   if(u.pathname==="/drive/v3/files"&&opts.method==="POST")return j({id:"folder-"+identity});
   if(u.pathname.endsWith("/generateIds"))return j({ids:[FILE]});
@@ -39,7 +40,7 @@ function fixture(configured=true){
  };
  const svc=makeDriveService({env,kv,consume,fetcher,now:()=>clock});
  async function connect(suffix="one",owner=OWNER){const start=await svc.start(owner),u=new URL(start.url);return svc.complete(owner,{state:u.searchParams.get("state"),code:"code-"+suffix})}
- return {svc,db,calls,created,connect,corrupt:()=>corrupt=true,smallQuota:()=>quota=100,advance:()=>clock+=11*60*1000};
+ return {svc,db,calls,created,connect,setAboutError:r=>aboutError=r,corrupt:()=>corrupt=true,smallQuota:()=>quota=100,advance:()=>clock+=11*60*1000};
 }
 
 test("Drive references are canonical and reject untrusted hosts and paths",()=>{
@@ -79,7 +80,8 @@ test("upload requires consent, adequate quota and verified matching file before 
  const input={accountId:account.id,albumId:"album-test",mime:"video/quicktime",size:100,name:"travel.MOV",publicConsent:true};
  await assert.rejects(f.svc.uploadStart(OWNER,{...input,publicConsent:false}),/permission/);
  await assert.rejects(f.svc.uploadStart("owner-b",input),/not connected/);
- const u=await f.svc.uploadStart(OWNER,input);
+ const u=await f.svc.uploadStart(OWNER,input,"https://rautpradeep.com.np");
+ assert.equal(f.calls.find(c=>c.url.includes("/upload/drive/")).opts.headers.Origin,"https://rautpradeep.com.np");
  assert.equal(u.sessionUri,SESSION);assert.deepEqual(f.created.data.parents,["folder-two"]);
  assert.equal(f.created.data.appProperties.portfolioUpload,u.uploadId);
  assert.ok(!JSON.stringify([...f.db]).includes(SESSION));
@@ -113,4 +115,9 @@ test("direct uploader rejects untrusted session and unsupported inputs",async()=
  const file=new File(["video"],"clip.mov",{type:"video/quicktime"});assert.equal(await prepareDriveFile(file),file);
  await assert.rejects(prepareDriveFile(new File(["text"],"a.txt",{type:"text/plain"})),/Choose JPEG/);
  await assert.rejects(directDriveUpload(file,{api:async()=>({uploadId:"x",sessionUri:"https://evil.test/file"}),fetcher:async()=>{assert.fail("must not send media")}}),/invalid upload session/);
+});
+
+test("Drive API errors explain known setup problems without exposing raw Google error details",async()=>{
+ const f=fixture();f.setAboutError("accessNotConfigured");await assert.rejects(f.connect(),err=>err.message.includes("Enable Google Drive API in the same Google Cloud project")&&!err.message.includes("test-private-error-details"));
+ f.setAboutError("insufficientPermissions");await assert.rejects(f.connect(),/grant the Drive file permission/);
 });

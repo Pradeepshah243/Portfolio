@@ -18,7 +18,7 @@ const demoLogin=`<div class="admin-card admin-login"><p class="kicker">Local pre
 await rm(target,{recursive:true,force:true});
 await mkdir(target+"/src",{recursive:true});
 await cp("public",target,{recursive:true,filter:p=>!p.endsWith(".md")&&!p.endsWith("/about.jpeg")});
-for(const f of ["main.mjs","render.mjs","content.mjs","admin.mjs","travel-upload.mjs","drive-client.mjs","drive-media.mjs","style.css"])await cp("src/"+f,target+"/src/"+f);
+for(const f of ["main.mjs","render.mjs","content.mjs","admin.mjs","travel-upload.mjs","drive-client.mjs","drive-media.mjs","drive-oauth.mjs","style.css"])await cp("src/"+f,target+"/src/"+f);
 if(demo){
   await cp("src/demo-api.mjs",target+"/src/api.mjs");
   const source=await readFile("src/content.mjs","utf8");

@@ -41,7 +41,17 @@ export function makeDriveService({env,kv,consume,fetcher=fetch,now=()=>Date.now(
   return response;
  }
  async function jsonResult(response,message){
-  if(!response.ok)throw new DriveError(message,response.status===429?429:502);
+  if(!response.ok){
+   // Return specific, safe guidance instead of exposing Google's raw response (which may contain credentials or identifiers).
+   const data=await response.json().catch(()=>({}));
+   const reasons=[...(Array.isArray(data.error?.errors)?data.error.errors:[]),...(Array.isArray(data.error?.details)?data.error.details:[])].map(x=>x?.reason);
+   const suffix=reasons.some(x=>["accessNotConfigured","SERVICE_DISABLED","API_DISABLED"].includes(x))?" Enable Google Drive API in the same Google Cloud project as the OAuth client."
+    :reasons.some(x=>["insufficientPermissions","ACCESS_TOKEN_SCOPE_INSUFFICIENT"].includes(x))?" Reconnect and grant the Drive file permission."
+    :reasons.some(x=>["domainPolicy","ORG_RESTRICTION"].includes(x))?" The Google account or organization blocks Drive API access."
+    :reasons.some(x=>["storageQuotaExceeded","quotaExceeded","rateLimitExceeded","userRateLimitExceeded"].includes(x))?" Google reported a storage or API quota limit."
+    :"";
+   throw new DriveError(message+" (Google HTTP "+response.status+")."+suffix,response.status===429?429:502);
+  }
   return response.json();
  }
  async function tokenRequest(params){
@@ -104,8 +114,9 @@ export function makeDriveService({env,kv,consume,fetcher=fetch,now=()=>Date.now(
   if(!valid(r.id))throw new DriveError("Folder could not be created.",502);
   a.folderId=r.id;await kv.set(keyFor(owner,a.id),a);return r.id;
  }
- async function uploadStart(owner,input){
+ async function uploadStart(owner,input,requestOrigin){
   const c=requireConfig(),{accountId,albumId,mime,size}=input;
+  const uploadOrigin=["https://www.rautpradeep.com.np","https://rautpradeep.com.np"].includes(requestOrigin)?requestOrigin:"https://www.rautpradeep.com.np";
   if(input.publicConsent!==true||!valid(albumId)||!TYPES.has(mime)||!Number.isSafeInteger(size)||size<=0||size>MAX)throw new DriveError("Invalid upload or missing permission to share this file publicly.");
   const a=await getAccount(owner,accountId),access=await accessToken(owner,a);
   const info=await about(access),q=quota(info.storageQuota);
@@ -115,7 +126,7 @@ export function makeDriveService({env,kv,consume,fetcher=fetch,now=()=>Date.now(
   const fileId=generated.ids?.[0];if(!valid(fileId))throw new DriveError("Invalid Google file ID.",502);
   const name=typeof input.name==="string"?input.name.trim().slice(0,200):"";
   if(!name)throw new DriveError("File name is required.");
-  const response=await request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id",access,{method:"POST",headers:{"Content-Type":"application/json; charset=UTF-8","X-Upload-Content-Type":mime,"X-Upload-Content-Length":String(size),"Origin":"https://www.rautpradeep.com.np"},body:JSON.stringify({id:fileId,name,mimeType:mime,parents:[parent],appProperties:{portfolioUpload:uploadId,album:albumId}})});
+  const response=await request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id",access,{method:"POST",headers:{"Content-Type":"application/json; charset=UTF-8","X-Upload-Content-Type":mime,"X-Upload-Content-Length":String(size),"Origin":uploadOrigin},body:JSON.stringify({id:fileId,name,mimeType:mime,parents:[parent],appProperties:{portfolioUpload:uploadId,album:albumId}})});
   const sessionUri=response.headers.get("Location");
   if(!response.ok||!checkedSession(sessionUri))throw new DriveError("Google could not start the upload.",502);
   const k=sessionKey(owner,uploadId);
@@ -169,7 +180,7 @@ export function registerDriveRoutes(app,prefix,deps){
  route("post","/connect/start",owner=>svc.start(owner));
  route("post","/connect/complete",async(owner,body)=>({account:await svc.complete(owner,body)}));
  route("delete","/accounts/:id",(owner,_body,c)=>svc.disconnect(owner,c.req.param("id")));
- route("post","/uploads/start",(owner,body)=>svc.uploadStart(owner,body));
+ route("post","/uploads/start",(owner,body,c)=>svc.uploadStart(owner,body,c.req.header("Origin")));
  route("post","/uploads/status",(owner,body)=>svc.uploadStatus(owner,body));
  route("post","/uploads/finish",(owner,body)=>svc.uploadFinish(owner,body));
 }
