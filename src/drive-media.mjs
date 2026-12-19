@@ -25,7 +25,7 @@ export function driveMediaRequest(value,key,metadata=false){
  if(!ref||!browserKey||(!metadata&&ref.resourceKey))return null;
  const url=new URL("https://www.googleapis.com/drive/v3/files/"+ref.id);
  url.searchParams.set("key",browserKey);
- if(metadata)url.searchParams.set("fields","thumbnailLink");
+ if(metadata)url.searchParams.set("fields","thumbnailLink,size");
  else url.searchParams.set("alt","media");
  return {url:url.href,headers:ref.resourceKey?{"X-Goog-Drive-Resource-Keys":ref.id+"/"+ref.resourceKey}:{}};
 }
