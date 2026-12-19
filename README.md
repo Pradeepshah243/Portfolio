@@ -69,3 +69,47 @@ With a working Python Playwright Chromium installation and the preview server li
 The profile uses the actual existing photograph, converted to a small WebP without changing the subject. Project cards lacking screenshots use clearly labelled custom typographic covers rather than stock photos or imitation screenshots. Upload real screenshots later through the CMS. Five recent projects are included with public-project, in-development, prototype or concept-prototype status. Private repositories and unverified demo URLs are not exposed; unsupported performance and satisfaction claims are omitted. If production CMS content has already been published, add the new projects through the owner dashboard rather than overwriting the published record. Profession dates are carried over from the existing public portfolio where appropriate; the exact start month and school passing year should be verified by the owner. The note content is generic technical material authored for this upgrade, not evidence of past publication.
 
 The contact link opens an email draft. The website does not collect visitor location. The owner CMS uses an in-memory short-lived auth token and asks the owner to sign in again after a reload; it never stores passwords. A public image upload is immediately public, regardless of draft state. Use only approved public portfolio images. Do not deploy the old React password prompt or legacy unprotected travel function.
+
+## Multi-account Google Drive media (requires OAuth setup)
+
+This upgrade is staged separately from the production rollout. Old Supabase travel
+albums, cover photos and stored files do not need migration. The owner can choose
+Supabase or any of up to 20 connected Google accounts for each upload batch.
+Google Drive holds the photos/videos; the portfolio stores the album references.
+Files up to 2 GiB are supported by this uploader, using 8 MiB resumable chunks.
+Retries resume within the current page session, not after closing/reloading it.
+A public Drive file link can also be added manually. Drive previews depend on
+Google's processing, sharing policy and playback limits.
+
+1. Create a separate Google Cloud project named **Pradeep Portfolio Media**.
+   Enable Google Drive API. In Google Auth Platform, configure branding, External
+   audience and test users (each Gmail account you will connect). Use only the
+   `https://www.googleapis.com/auth/drive.file` scope. External Testing refresh
+   tokens for this scope expire after seven days; use appropriate production
+   publishing and verification for lasting access.
+2. Create an OAuth client of type Web application. Authorized JavaScript origin:
+   `https://www.rautpradeep.com.np`. Authorized redirect URI:
+   `https://www.rautpradeep.com.np/admin.html` (exactly).
+3. Set these Edge Function secrets in the existing portfolio Supabase project:
+   `PORTFOLIO_GOOGLE_CLIENT_ID`, `PORTFOLIO_GOOGLE_CLIENT_SECRET`,
+   `PORTFOLIO_DRIVE_TOKEN_KEY` (a cryptographically random secret, at least 32
+   characters; keep a secure backup). Never put credentials in Git, frontend
+   files, or chat. Losing the encryption key requires reconnecting accounts.
+4. Review the staged server and frontend, back up the existing production
+   function and content, then coordinate the deployment and real Google OAuth
+   validation before relying on Drive for uploads. Local mocked tests are not
+   proof of Google's live OAuth, browser CORS, public preview, or quota behavior.
+5. In Owner dashboard > Media storage, connect two accounts; confirm their distinct
+   quotas. In Travel gallery, add a non-sensitive test photo and MOV/MP4 to each
+   account. Check progress, interrupted-upload retry, public preview in a signed-out
+   browser, and album save. Check old albums and Supabase media still work.
+
+The server uses owner-authenticated routes, single-use PKCE state, and AES-GCM
+encrypted refresh tokens and upload sessions. The app creates a separate private
+folder in each Drive. Only a verified uploaded file is shared as anyone-with-link
+viewer after explicit consent; uploads may be publicly accessible before album
+save. Do not use this public website for private photos or videos. Disconnecting
+an account revokes app access without deleting previous files or changing their
+existing sharing permissions. Remove or unshare media in Google Drive explicitly
+if needed. Free storage is shared with Gmail and Google Photos, while quotas,
+sharing restrictions, and video streaming remain subject to Google limits.

@@ -5,8 +5,10 @@ import { cors } from "npm:hono@4/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import * as kv from "./kv_store.tsx";
 import { normalizeContent, safeUrl } from "../../../content.mjs";
+import { driveReference } from "../../../drive-media.mjs";
+import { registerDriveRoutes } from "./drive.mjs";
 
-const app = new Hono();
+const app = new Hono<{ Variables: { ownerId: string } }>();
 const prefix = "/make-server-b0d9ba53";
 const sbUrl = Deno.env.get("SUPABASE_URL") || "";
 const sbServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -26,7 +28,7 @@ app.use("*",async(c,next)=>{
   const method=c.req.method;
   if(method==="OPTIONS")return next();
   const path=c.req.path;
-  const isAdministrative=method!=="GET"||path===prefix+"/portfolio/admin"||path===prefix+"/travel/admin";
+  const isAdministrative=method!=="GET"||path===prefix+"/portfolio/admin"||path===prefix+"/travel/admin"||path.startsWith(prefix+"/drive/");
   if(!isAdministrative)return next();
   if(!ownerIds.size)return problem(c,503,"Owner access is not configured.");
   const header=c.req.header("Authorization")||"";
@@ -35,6 +37,7 @@ app.use("*",async(c,next)=>{
   const result=await authClient.auth.getUser(token);
   if(result.error||!result.data.user)return problem(c,401,"Authentication required.");
   if(!ownerIds.has(result.data.user.id))return problem(c,403,"Owner permission required.");
+  c.set("ownerId",result.data.user.id);
   return next();
 });
 app.onError((err,c)=>{console.error("Portfolio request failed:",err.name);return problem(c,500,"Request failed. Please try again.");});
@@ -54,6 +57,9 @@ async function cleanTrip(raw:any,owner=false){
   if(!raw||!validId(raw.id))return null;
   const id=raw.id,coverPath=validPath(raw.coverStoragePath)&&raw.coverStoragePath.startsWith(id+"/")?raw.coverStoragePath:legacyPath(raw.cover,id);
   const photos=await Promise.all((Array.isArray(raw.photos)?raw.photos:[]).filter((p:any)=>p&&typeof p==="object").slice(0,250).map(async(p:any)=>{
+    const drive=p.provider==="drive"?driveReference(p.src):null;
+    if(drive)return {src:drive.view,caption:bounded(p.caption,1000),type:p.type==="video"?"video":"image",provider:"drive",...(owner&&validId(p.driveAccountId)?{driveAccountId:p.driveAccountId}:{})};
+    if(p.provider==="drive")return {src:"",caption:"",type:"image"};
     const path=validPath(p.storagePath)&&p.storagePath.startsWith(id+"/")?p.storagePath:legacyPath(p.src,id);
     const src=await refreshUrl(path,p.src||p.url);
     return {src,caption:bounded(p.caption,1000),type:p.type==="video"?"video":"image",...(owner&&path?{storagePath:path}:{})};
@@ -64,7 +70,11 @@ function tripInput(input:any,id:string,old:any={}){
   const title=bounded(input.title,150),location=bounded(input.location,100),date=bounded(input.date,100);
   if(!title||!location||!date||!validId(id))return null;
   const coverStoragePath=validPath(input.coverStoragePath)&&input.coverStoragePath.startsWith(id+"/")?input.coverStoragePath:"";
-  const photos=(Array.isArray(input.photos)?input.photos:[]).filter((p:any)=>p&&typeof p==="object").slice(0,250).map((p:any)=>({src:safeUrl(p.src),type:p.type==="video"?"video":"image",caption:bounded(p.caption,1000),storagePath:validPath(p.storagePath)&&p.storagePath.startsWith(id+"/")?p.storagePath:""})).filter((p:any)=>p.src||p.storagePath);
+  const photos=(Array.isArray(input.photos)?input.photos:[]).filter((p:any)=>p&&typeof p==="object").slice(0,250).map((p:any)=>{
+    const type=p.type==="video"?"video":"image",caption=bounded(p.caption,1000);
+    if(p.provider==="drive"){const ref=driveReference(p.src);return ref?{src:ref.view,type,caption,provider:"drive",...(validId(p.driveAccountId)?{driveAccountId:p.driveAccountId}:{})}:{src:"",storagePath:""}}
+    return {src:safeUrl(p.src),type,caption,storagePath:validPath(p.storagePath)&&p.storagePath.startsWith(id+"/")?p.storagePath:""};
+  }).filter((p:any)=>p.src||p.storagePath);
   return {id,title,location,date,cover:safeUrl(input.cover),coverStoragePath,photos,createdAt:old.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};
 }
 async function getTrips(owner=false){
@@ -93,4 +103,9 @@ const magic={
 async function validateFile(file:any,imagesOnly:boolean){if(!(file instanceof File)||file.size===0)return null;const info=magic[file.type as keyof typeof magic];if(!info||(imagesOnly&&!file.type.startsWith("image/")))return null;const video=file.type.startsWith("video/");if(file.size>(video?30:10)*1024*1024)return null;const head=new Uint8Array(await file.slice(0,16).arrayBuffer());return info.test(head)?info:null;}
 app.post(prefix+"/portfolio/upload",async c=>{if(Number(c.req.header("content-length")||0)>11*1024*1024)return problem(c,413,"Image too large.");const form=await c.req.formData();const file=form.get("file");const info=await validateFile(file,true);if(!info)return problem(c,400,"Choose JPEG, PNG or WebP under 10 MB.");const path="portfolio/"+crypto.randomUUID()+"."+info.ext;const {error}=await supabase.storage.from(publicBucket).upload(path,file as File,{contentType:(file as File).type,upsert:false});if(error)return problem(c,500,"Image upload failed. Check the storage configuration.");return c.json({success:true,url:supabase.storage.from(publicBucket).getPublicUrl(path).data.publicUrl});});
 app.post(prefix+"/travel/upload",async c=>{if(Number(c.req.header("content-length")||0)>32*1024*1024)return problem(c,413,"Media too large.");const form=await c.req.formData();const file=form.get("file"),id=form.get("highlightId"),type=form.get("type");if(!validId(id)||!["cover","photo"].includes(String(type)))return problem(c,400,"Invalid upload.");const info=await validateFile(file,type==="cover");if(!info)return problem(c,400,"Unsupported media or file too large.");const path=id+"/"+crypto.randomUUID()+"."+info.ext;const {error}=await supabase.storage.from(travelBucket).upload(path,file as File,{contentType:(file as File).type,upsert:false});if(error)return problem(c,500,"Upload failed.");const url=await refreshUrl(path,"");if(!url)return problem(c,500,"Media URL unavailable.");return c.json({success:true,url,storagePath:path,type:(file as File).type.startsWith("video/")?"video":"image"});});
+registerDriveRoutes(app,prefix,{env:(name:string)=>Deno.env.get(name),kv,consume:async(key:string)=>{
+  const {data,error}=await supabase.from("kv_store_b0d9ba53").delete().eq("key",key).select("value").maybeSingle();
+  if(error)throw Error("Cannot consume authorization state");
+  return data?.value;
+}});
 Deno.serve(app.fetch);
