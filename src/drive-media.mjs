@@ -14,3 +14,24 @@ export function driveReference(value){
   return {id,resourceKey,view:"https://drive.google.com/file/d/"+id+"/view"+suffix,preview:"https://drive.google.com/file/d/"+id+"/preview"+suffix};
  }catch{return null}
 }
+
+// The browser key is intentionally public, restricted to the portfolio websites
+// and Drive API. It must never be an OAuth client secret or access token.
+export function driveBrowserKey(value){
+ return typeof value==="string"&&/^AIza[A-Za-z0-9_-]{30,100}$/.test(value.trim())?value.trim():"";
+}
+export function driveMediaRequest(value,key,metadata=false){
+ const ref=driveReference(value),browserKey=driveBrowserKey(key);
+ if(!ref||!browserKey||(!metadata&&ref.resourceKey))return null;
+ const url=new URL("https://www.googleapis.com/drive/v3/files/"+ref.id);
+ url.searchParams.set("key",browserKey);
+ if(metadata)url.searchParams.set("fields","thumbnailLink");
+ else url.searchParams.set("alt","media");
+ return {url:url.href,headers:ref.resourceKey?{"X-Goog-Drive-Resource-Keys":ref.id+"/"+ref.resourceKey}:{}};
+}
+export function driveThumbnailUrl(value){
+ try{
+  const url=new URL(value);
+  return url.protocol==="https:"&&url.hostname.endsWith(".googleusercontent.com")&&!url.port&&!url.username&&!url.password?url.href:"";
+ }catch{return ""}
+}
