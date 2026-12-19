@@ -69,6 +69,7 @@ function drivePreview(stage,ref,item){
   frame.allow="fullscreen";frame.allowFullscreen=true;frame.referrerPolicy="no-referrer";
   const view=document.createElement("a");view.className="drive-fallback";view.href=ref.view;view.target="_blank";view.rel="noopener noreferrer";view.textContent="Open in Google Drive";
   stage.className="drive-gallery-media";stage.append(frame,view);
+  return ()=>{frame.remove();view.remove()};
 }
 // Metadata and decoded small previews share an expiring, bounded in-memory cache.
 function thumbnailEntry(item,priority="low"){
@@ -160,19 +161,22 @@ function mountOptimizedPhoto(stage,item,ref){
   return ()=>{disposed=true;childCleanup()};
 }
 function mountDriveMedia(stage,item,ref){
-  if(!browserDriveKey){drivePreview(stage,ref,item);return ()=>{}}
+  if(!browserDriveKey)return drivePreview(stage,ref,item);
   const request=driveMediaRequest(item.src,browserDriveKey),isVideo=item.type==="video";
   const status=document.createElement("span");status.className="drive-load-status";status.textContent=isVideo?"Loading video…":"Loading photo…";status.setAttribute("role","status");
   stage.append(status);
-  let media=null,previewImage=null,deadline,disposed=false,finished=false;
-  const clear=()=>clearTimeout(deadline);
+  let media=null,previewImage=null,deadline,startupDeadline,disposed=false,finished=false,previewCleanup=()=>{},started=false;
+  const clear=()=>{clearTimeout(deadline);clearTimeout(startupDeadline)};
   const viewLink=()=>{const view=document.createElement("a");view.className="drive-fallback";view.href=ref.view;view.target="_blank";view.rel="noopener noreferrer";view.textContent="Open in Google Drive";return view};
   const fail=()=>{
     if(disposed||finished||!stage.isConnected)return;
     finished=true;clear();
-    if(media){media.removeAttribute("src");if(isVideo)media.load();media.remove()}
-    const message=document.createElement("span");message.textContent=isVideo?"This video could not play here.":"Full-quality photo could not load.";
-    const preview=document.createElement("button");preview.className="btn secondary";preview.type="button";preview.textContent="Try Drive preview";preview.addEventListener("click",()=>drivePreview(stage,ref,item));
+    stopNative();
+    // Drive supplies its own processed video player when the original codec,
+    // network, or API response cannot be played natively. No error-click step.
+    if(isVideo){previewCleanup=drivePreview(stage,ref,item);warmNextPhoto(stage,item);return}
+    const message=document.createElement("span");message.textContent="Full-quality photo could not load.";
+    const preview=document.createElement("button");preview.className="btn secondary";preview.type="button";preview.textContent="Try Drive preview";preview.addEventListener("click",()=>{previewCleanup=drivePreview(stage,ref,item)});
     const actions=document.createElement("div");actions.className="drive-media-error";actions.append(message,preview,viewLink());
     status.remove();stage.append(actions);
   };
@@ -184,7 +188,7 @@ function mountDriveMedia(stage,item,ref){
     status.textContent=isVideo?"Preparing video…":"Loading full quality…";
     if(isVideo&&media)media.poster=image.src;
   });
-  if(!request){fail();return ()=>{disposed=true;clear()}}
+  if(!request){fail();return ()=>{disposed=true;clear();previewCleanup()}}
   // Reuse a warmed original if it matches the photo the visitor just selected.
   if(!isVideo&&warmOriginal?.src===request.url){
     media=warmOriginal.image;warmOriginal=null;
@@ -199,12 +203,25 @@ function mountDriveMedia(stage,item,ref){
     finished=true;clear();status.remove();previewImage?.remove();stage.classList.remove("has-preview");media.hidden=false;warmNextPhoto(stage,item);
   };
   const error=()=>{if(finished&&media&&!media.hidden)finished=false;fail()};
+  // If metadata loaded but initial playback cannot start, try the processed
+  // player automatically. Do not interrupt a video once playback has started.
+  const play=()=>{if(!started){clearTimeout(startupDeadline);startupDeadline=setTimeout(()=>{if(!started&&!disposed&&!media.paused){finished=false;fail()}},12000)}};
+  const playing=()=>{started=true;clearTimeout(startupDeadline)};
+  const pause=()=>clearTimeout(startupDeadline);
   media.addEventListener(isVideo?"loadedmetadata":"load",ready,{once:true});
   media.addEventListener("error",error,{once:true});
-  stage.append(media);deadline=setTimeout(fail,30000);
+  if(isVideo){media.addEventListener("play",play);media.addEventListener("playing",playing);media.addEventListener("pause",pause)}
+  stage.append(media);deadline=setTimeout(fail,isVideo?7000:30000);
   if(!media.getAttribute("src"))media.src=request.url;
   if(!isVideo&&media.complete&&media.naturalWidth)ready();
-  return ()=>{disposed=true;clear();clearTimeout(warmTimer);if(media){media.removeEventListener(isVideo?"loadedmetadata":"load",ready);media.removeEventListener("error",error);media.removeAttribute("src");if(isVideo)media.load()}};
+  function stopNative(){
+    if(!media)return;
+    const node=media;media=null;
+    node.removeEventListener(isVideo?"loadedmetadata":"load",ready);node.removeEventListener("error",error);
+    if(isVideo){node.removeEventListener("play",play);node.removeEventListener("playing",playing);node.removeEventListener("pause",pause)}
+    node.removeAttribute("src");if(isVideo)node.load();node.remove();
+  }
+  return ()=>{disposed=true;clear();clearTimeout(warmTimer);previewCleanup();stopNative()};
 }
 async function mountDriveThumb(button,item){
   const image=await warmThumbnail(item);
