@@ -50,7 +50,7 @@ export async function runTravelUploadBatch(files,{kind="photo",existingCount=0,p
    if(kind==="photo"&&existingCount+result.succeeded>=ALBUM_LIMIT)throw Error("This album has reached its 250-media limit.");
    const prepared=await prepare(file,kind);
    const media=await upload(prepared);
-   if(!media?.url||!media?.storagePath||!["image","video"].includes(media.type)||(kind==="cover"&&media.type!=="image"))throw Error("The server did not return valid media.");
+   if(!media?.url||(!media?.storagePath&&media?.provider!=="drive")||!["image","video"].includes(media.type)||(kind==="cover"&&media.type!=="image"))throw Error("The server did not return valid media.");
    onSuccess(media);
    result.succeeded++;
   }catch(error){
