@@ -21,7 +21,7 @@ npm run build
 npm run preview
 ```
 
-The production artifact is `dist/`, including the static SEO homepage, media assets, robots.txt, sitemap and CNAME. The owner dashboard is /admin.html and requires the real Supabase owner account. The production build excludes the mock API, demo banner and demo login. Existing Pages deployment can publish the reviewed production output to the same domain. The static homepage works even if JavaScript or the content service fails.
+The production artifact is `dist/`, including the static SEO homepage, media assets, robots.txt, sitemap and CNAME. The owner dashboard is /admin.html and requires the real Supabase owner account. The production build excludes the mock API, demo banner and demo login. The live custom domain was verified serving from Netlify on 2026-12-19. The provided netlify.toml specifies the production build and dist publish directory. Confirm the existing Netlify project and linked Git repository before promoting this branch. The static homepage works even if JavaScript or the content service fails.
 
 ## What is included
 
@@ -53,7 +53,7 @@ supabase functions deploy make-server-b0d9ba53
 Use the Supabase CLI installed and authenticated by the owner. Keep platform JWT verification enabled for this legacy anon-key setup and independently verify the user/owner role inside the handler. Deploy **over the existing function**, then check there are no other legacy privileged routes or deployments still serving writes.
 
 7. Verify in a safe test context: anonymous public reads work; anonymous and ordinary authenticated users get 401/403 for administrative reads, drafts, publish, uploads, updates and deletes. Owner can sign in, save draft, publish after confirming, and upload a small test image. Verify existing albums and known media load. Inspect policies/headers and logs; do not modify genuine records for testing.
-8. Build and publish the frontend only after the above tests pass. In the actual deployment repository, publish all contents of `dist/` (no private server code) to the established Pages source; preserve DNS and the custom domain. The source repo itself is not assumed to be the exact Pages publishing repo.
+8. Build and publish the frontend only after the above tests pass. Publish all contents of `dist/` (no private server code) to the existing Netlify project after confirming the domain and linked repository. Preserve DNS and the custom domain. The GitHub source repo is not assumed to be the connected build repository until verified.
 9. Check desktop/mobile and Lighthouse, resume/certificate permissions, Cloudflare HTTPS/canonical redirects, cache rules and headers. Review SEO metadata if changing the public name, location or domain.
 
 ### Draft save feedback
