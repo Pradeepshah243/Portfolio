@@ -1,8 +1,10 @@
 import { defaults, normalizeContent, safeUrl } from './content.mjs';
 import { esc, icon, renderSite, renderFooter, renderSpotlight } from './render.mjs';
 import { api } from './api.mjs';
-import { driveReference } from './drive-media.mjs';
+import { driveReference, driveBrowserKey, driveMediaRequest, driveThumbnailUrl } from './drive-media.mjs';
 let content=normalizeContent(defaults), filter="Featured", tripList=[], gallery=null, galleryIndex=0, opener, selectedProject="solutions-path";
+let browserDriveKey="", thumbObserver;
+const thumbnailCache=new Map();
 const main=document.getElementById("main");
 const footer=document.getElementById("footer");
 const dialog=document.getElementById("detail-dialog");
@@ -55,24 +57,92 @@ function renderTravel(){
     grid.appendChild(button);
   }setImageFallback(grid);
 }
+function drivePreview(stage,ref,item){
+  stage.replaceChildren();
+  const frame=document.createElement("iframe");
+  frame.title=item.caption||"Google Drive "+item.type;frame.src=ref.preview;
+  frame.allow="fullscreen";frame.allowFullscreen=true;frame.referrerPolicy="no-referrer";
+  const view=document.createElement("a");view.className="drive-fallback";view.href=ref.view;view.target="_blank";view.rel="noopener noreferrer";view.textContent="Open in Google Drive";
+  stage.className="drive-gallery-media";stage.append(frame,view);
+}
+function loadThumbnail(item){
+  const request=driveMediaRequest(item.src,browserDriveKey,true);
+  if(!request)return Promise.resolve("");
+  const cached=thumbnailCache.get(item.src);
+  if(cached&&cached.until>Date.now())return cached.promise;
+  const entry={until:Date.now()+600000,promise:null};
+  entry.promise=fetch(request.url,{headers:request.headers,referrerPolicy:"strict-origin-when-cross-origin",signal:AbortSignal.timeout(12000)})
+    .then(r=>r.ok?r.json():null).then(data=>driveThumbnailUrl(data?.thumbnailLink)).catch(()=>"")
+    .then(url=>{if(!url)entry.until=Date.now()+30000;return url});
+  if(thumbnailCache.size>=250)thumbnailCache.delete(thumbnailCache.keys().next().value);
+  thumbnailCache.set(item.src,entry);return entry.promise;
+}
+function mountDriveMedia(stage,item,ref){
+  if(!browserDriveKey){drivePreview(stage,ref,item);return}
+  const request=driveMediaRequest(item.src,browserDriveKey),isVideo=item.type==="video";
+  const status=document.createElement("span");status.className="drive-load-status";status.textContent=isVideo?"Loading video…":"Loading photo…";status.setAttribute("role","status");
+  stage.append(status);
+  const fail=()=>{
+    if(!stage.isConnected)return;
+    stage.replaceChildren();
+    const message=document.createElement("span");message.textContent=isVideo?"This video could not play here.":"This photo could not load here.";
+    const preview=document.createElement("button");preview.className="btn secondary";preview.type="button";preview.textContent="Try Drive preview";preview.addEventListener("click",()=>drivePreview(stage,ref,item));
+    const view=document.createElement("a");view.className="drive-fallback";view.href=ref.view;view.target="_blank";view.rel="noopener noreferrer";view.textContent="Open in Google Drive";
+    stage.append(message,preview,view);
+  };
+  if(!request){fail();return}
+  const media=document.createElement(isVideo?"video":"img");
+  media.className="drive-native-media";media.hidden=true;
+  if(isVideo){media.controls=true;media.playsInline=true;media.preload="metadata";loadThumbnail(item).then(url=>{if(url&&media.isConnected)media.poster=url})}
+  else{media.alt=item.caption||gallery.title;media.decoding="async";media.referrerPolicy="strict-origin-when-cross-origin"}
+  let deadline;
+  const clear=()=>clearTimeout(deadline);
+  const ready=()=>{clear();status.remove();media.hidden=false};
+  const error=()=>{clear();fail()};
+  media.addEventListener(isVideo?"loadedmetadata":"load",ready,{once:true});
+  media.addEventListener("error",error,{once:true});
+  stage.append(media);deadline=setTimeout(()=>{if(stage.isConnected)fail()},20000);media.src=request.url;
+}
+async function mountDriveThumb(button,item){
+  const url=await loadThumbnail(item);
+  if(!button.isConnected)return;
+  // The current image uses the same authorized media URL if a small preview is unavailable.
+  const imageUrl=url||(item.type==="image"&&button.getAttribute("aria-pressed")==="true"?driveMediaRequest(item.src,browserDriveKey)?.url:"");
+  if(!imageUrl)return;
+  const img=document.createElement("img");img.alt="";img.decoding="async";img.referrerPolicy="strict-origin-when-cross-origin";
+  img.addEventListener("load",()=>{if(button.isConnected){button.querySelector(".thumb-placeholder")?.remove();button.prepend(img)}},{once:true});
+  img.src=imageUrl;
+}
 function drawGallery(button){if(!gallery)return;if(!gallery.photos.length){showModal(gallery.title,'<p>No photos in this album yet.</p>',button);return}galleryIndex=(galleryIndex+gallery.photos.length)%gallery.photos.length;
   const item=gallery.photos[galleryIndex];if(!item)return;const ref=item.provider==="drive"?driveReference(item.src):null;
-  const media=ref?'<div class="drive-gallery-media"><iframe title="'+esc(item.caption||"Google Drive "+item.type)+'" src="'+esc(ref.preview)+'" allow="fullscreen" allowfullscreen referrerpolicy="no-referrer"></iframe><a class="drive-fallback" href="'+esc(ref.view)+'" target="_blank" rel="noopener noreferrer">Open in Google Drive</a></div>':item.type==="video"?'<video src="'+esc(item.src)+'" controls playsinline preload="metadata">Video playback is unavailable.</video>':'<img src="'+esc(item.src)+'" alt="'+esc(item.caption||gallery.title)+'" decoding="async">';
-  const meta=[gallery.location,monthYear(gallery.date)].filter(Boolean).join(" · ");const thumbs=gallery.photos.length>1?'<div class="album-thumbs" aria-label="Select a photo or video">'+gallery.photos.map((p,i)=>'<button class="album-thumb" type="button" data-gallery-index="'+i+'" aria-label="View media '+(i+1)+'" aria-pressed="'+(i===galleryIndex)+'">'+(p.provider==="drive"?(p.type==="video"?"Drive video":"Drive photo"):p.type==="video"?"Video":'<img src="'+esc(p.src)+'" alt="" loading="lazy">')+'</button>').join("")+'</div>':"";
-  showModal(gallery.title,'<p class="small muted">'+esc(meta)+'</p><div class="gallery-media">'+media+'</div><p class="gallery-caption">'+esc(item.caption)+'</p><div class="gallery-navigation"><button class="btn secondary" data-prev aria-label="Previous media" '+(gallery.photos.length<=1?"disabled":"")+'>Previous</button><span class="small muted" aria-live="polite">'+(galleryIndex+1)+" / "+gallery.photos.length+'</span><button class="btn secondary" data-next aria-label="Next media" '+(gallery.photos.length<=1?"disabled":"")+'>Next</button></div>'+thumbs,button);
+  thumbObserver?.disconnect();
+  const media=ref?'<div class="drive-native-stage"></div>':item.type==="video"?'<video src="'+esc(item.src)+'" controls playsinline preload="metadata">Video playback is unavailable.</video>':'<img src="'+esc(item.src)+'" alt="'+esc(item.caption||gallery.title)+'" decoding="async">';
+  const meta=[gallery.location,monthYear(gallery.date)].filter(Boolean).join(" · ");
+  const thumbs=gallery.photos.length>1?'<div class="album-thumbs" aria-label="Select a photo or video">'+gallery.photos.map((p,i)=>'<button class="album-thumb" type="button" data-gallery-index="'+i+'" aria-label="View '+(p.type==="video"?"video ":"photo ")+(i+1)+'" aria-pressed="'+(i===galleryIndex)+'">'+(p.provider==="drive"||p.type==="video"?'<span class="thumb-placeholder" aria-hidden="true">'+icon("image",21)+'</span>':'<img src="'+esc(p.src)+'" alt="" loading="lazy">')+(p.type==="video"?'<span class="thumb-play" aria-hidden="true">▶</span>':'')+'</button>').join("")+'</div>':"";
+  showModal(gallery.title,'<p class="small muted">'+esc(meta)+'</p><div class="gallery-media">'+media+'</div>'+(item.caption?'<p class="gallery-caption">'+esc(item.caption)+'</p>':'')+'<div class="gallery-navigation"><button class="btn secondary" data-prev aria-label="Previous media" '+(gallery.photos.length<=1?"disabled":"")+'>Previous</button><span class="small muted" aria-live="polite">'+(galleryIndex+1)+" / "+gallery.photos.length+'</span><button class="btn secondary" data-next aria-label="Next media" '+(gallery.photos.length<=1?"disabled":"")+'>Next</button></div>'+thumbs,button);
+  if(ref)mountDriveMedia(modalContent.querySelector(".drive-native-stage"),item,ref);
+  const strip=modalContent.querySelector(".album-thumbs");if(!strip)return;
+  const selected=strip.querySelector('[aria-pressed="true"]');
+  if(selected){const outer=strip.getBoundingClientRect(),inner=selected.getBoundingClientRect();strip.scrollLeft+=inner.left-outer.left-(strip.clientWidth-selected.clientWidth)/2}
+  const driveThumbs=[...strip.querySelectorAll("button")].filter(b=>gallery.photos[Number(b.dataset.galleryIndex)]?.provider==="drive");
+  const photos=gallery.photos;
+  if("IntersectionObserver" in window){
+    thumbObserver=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){thumbObserver.unobserve(entry.target);mountDriveThumb(entry.target,photos[Number(entry.target.dataset.galleryIndex)])}},{root:strip,rootMargin:"0px 100px",threshold:0.01});
+    for(const b of driveThumbs)thumbObserver.observe(b);
+  }else for(const b of driveThumbs)mountDriveThumb(b,photos[Number(b.dataset.galleryIndex)]);
 }
 main.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.filter!==undefined)applyFilter(b.dataset.filter);else if(b.dataset.selectProject){selectProject(b.dataset.selectProject);if(innerWidth<=750)document.getElementById("projectSpotlight").scrollIntoView({block:"start",behavior:"smooth"})}else if(b.classList.contains("photo-toggle")){const state=b.classList.toggle("is-color");b.setAttribute("aria-pressed",String(state));b.setAttribute("aria-label",state?"Show black and white photograph":"Show original color photograph");b.querySelector(".photo-reveal-label").textContent=state?"View in black & white":"View in color"}else if(b.dataset.case)showProject(b.dataset.case,b);else if(b.dataset.note)showNote(b.dataset.note,b);else if(b.dataset.travel!==undefined){gallery=tripList[Number(b.dataset.travel)];galleryIndex=0;if(gallery?.cover){try{const url=new URL(gallery.cover,location.origin);const match=gallery.photos.findIndex(photo=>{const u=new URL(photo.src,location.origin);return u.origin===url.origin&&u.pathname===url.pathname});if(match>=0)galleryIndex=match}catch{}}drawGallery(b)}});
 dialog.addEventListener("click",e=>{const b=e.target.closest("button");if(b?.dataset.prev!==undefined){galleryIndex--;drawGallery()}else if(b?.dataset.next!==undefined){galleryIndex++;drawGallery()}else if(b?.dataset.galleryIndex!==undefined){galleryIndex=Number(b.dataset.galleryIndex);drawGallery()}else if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}});
 document.getElementById("close-dialog").addEventListener("click",()=>dialog.close());
-dialog.addEventListener("close",()=>{gallery=null;modalContent.replaceChildren();if(opener?.isConnected)opener.focus();});
-dialog.addEventListener("keydown",e=>{if(!gallery)return;if(e.key==="ArrowLeft"){e.preventDefault();galleryIndex--;drawGallery()}if(e.key==="ArrowRight"){e.preventDefault();galleryIndex++;drawGallery()}});
-let swipeStart=null;dialog.addEventListener("touchstart",e=>{if(gallery)swipeStart=e.changedTouches[0]?.clientX},{passive:true});dialog.addEventListener("touchend",e=>{if(!gallery||swipeStart===null)return;const dx=e.changedTouches[0].clientX-swipeStart;swipeStart=null;if(Math.abs(dx)>65){galleryIndex+=dx<0?1:-1;drawGallery()}},{passive:true});
+dialog.addEventListener("close",()=>{gallery=null;thumbObserver?.disconnect();modalContent.replaceChildren();if(opener?.isConnected)opener.focus();});
+dialog.addEventListener("keydown",e=>{if(!gallery||e.target.closest("video, iframe"))return;if(e.key==="ArrowLeft"){e.preventDefault();galleryIndex--;drawGallery()}if(e.key==="ArrowRight"){e.preventDefault();galleryIndex++;drawGallery()}});
+let swipeStart=null;dialog.addEventListener("touchstart",e=>{swipeStart=gallery&&!e.target.closest("video, iframe, .album-thumbs, button, a")?e.changedTouches[0]?.clientX:null},{passive:true});dialog.addEventListener("touchend",e=>{if(!gallery||swipeStart===null)return;const dx=e.changedTouches[0].clientX-swipeStart;swipeStart=null;if(Math.abs(dx)>65){galleryIndex+=dx<0?1:-1;drawGallery()}},{passive:true});
 applyFilter(filter);setImageFallback(main);
 async function loadRemote(){
  const signal=AbortSignal.timeout(9000);
  const responses=await Promise.allSettled([api("/portfolio/content",{signal}),api("/travel/highlights",{signal})]);
  if(responses[0].status==="fulfilled"&&responses[0].value.content){render(responses[0].value.content)}
- if(responses[1].status==="fulfilled"){tripList=normalizeTrips(responses[1].value.highlights);renderTravel()}
+ if(responses[1].status==="fulfilled"){browserDriveKey=driveBrowserKey(responses[1].value.driveBrowserKey);tripList=normalizeTrips(responses[1].value.highlights);renderTravel()}
  else {const status=document.getElementById("travel-status");status.textContent="Travel gallery is temporarily unavailable. Please check back later.";}
 }
 loadRemote();
