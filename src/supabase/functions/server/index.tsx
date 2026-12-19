@@ -5,7 +5,7 @@ import { cors } from "npm:hono@4/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import * as kv from "./kv_store.tsx";
 import { normalizeContent, safeUrl } from "../../../content.mjs";
-import { driveReference } from "../../../drive-media.mjs";
+import { driveReference, driveBrowserKey } from "../../../drive-media.mjs";
 import { registerDriveRoutes } from "./drive.mjs";
 
 const app = new Hono<{ Variables: { ownerId: string } }>();
@@ -87,7 +87,7 @@ app.get(prefix+"/portfolio/content",async c=>{const published=await kv.get(conte
 app.get(prefix+"/portfolio/admin",async c=>{const [draft,published]=await Promise.all([kv.get(contentKeys.draft),kv.get(contentKeys.published)]);return c.json({success:true,draft:draft?normalizeContent(draft):null,published:published?normalizeContent(published):null});});
 app.put(prefix+"/portfolio/draft",async c=>{let body;try{body=await readJSON(c,500000)}catch{return problem(c,400,"Invalid or oversized content.")}if(!body?.content||typeof body.content!=="object"||Array.isArray(body.content))return problem(c,400,"Invalid portfolio content.");await kv.set(contentKeys.draft,normalizeContent(body.content));return c.json({success:true});});
 app.post(prefix+"/portfolio/publish",async c=>{const draft=await kv.get(contentKeys.draft);if(!draft)return problem(c,400,"No draft to publish.");const previous=await kv.get(contentKeys.published);if(previous)await kv.set("portfolio:v2:previous",previous);await kv.set(contentKeys.published,normalizeContent(draft));return c.json({success:true});});
-app.get(prefix+"/travel/highlights",async c=>c.json({success:true,highlights:await getTrips(false)}));
+app.get(prefix+"/travel/highlights",async c=>c.json({success:true,highlights:await getTrips(false),driveBrowserKey:driveBrowserKey(Deno.env.get("PORTFOLIO_GOOGLE_BROWSER_KEY"))}));
 app.get(prefix+"/travel/admin",async c=>c.json({success:true,highlights:await getTrips(true)}));
 app.get(prefix+"/travel/highlights/:id",async c=>{const id=c.req.param("id");if(!validId(id))return problem(c,400,"Invalid album.");const t=await cleanTrip(await kv.get("travel:highlight:"+id));return t?c.json({success:true,highlight:t}):problem(c,404,"Album not found.");});
 app.post(prefix+"/travel/highlights",async c=>{let body;try{body=await readJSON(c,700000)}catch{return problem(c,400,"Invalid album data.")}const trip=tripInput(body,body.id);if(!trip)return problem(c,400,"Title, location, date and a valid identifier are required.");if(await kv.get("travel:highlight:"+trip.id))return problem(c,409,"Album already exists.");await kv.set("travel:highlight:"+trip.id,trip);return c.json({success:true});});
