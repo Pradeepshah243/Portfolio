@@ -2,12 +2,14 @@ import {defaults,fields,normalizeContent,safeUrl} from "./content.mjs";
 import {esc,icon} from "./render.mjs";
 import {api,signIn,signOut} from "./api.mjs";
 import {runTravelUploadBatch,ALBUM_LIMIT} from "./travel-upload.mjs";
-import {driveReference} from "./drive-media.mjs";
+import {driveReference,driveBrowserKey} from "./drive-media.mjs";
+import {uploadGalleryPreviews} from "./gallery-optimize.mjs";
 import {prepareDriveFile,directDriveUpload} from "./drive-client.mjs";
 import {readOAuthReturn,waitForOAuthPopup,relayOAuthReturn} from "./drive-oauth.mjs";
 let token=null, data=normalizeContent(defaults),active="overview",trips=[],editingTrip=null,dirty=false,backendReady=false;
 let savePhase="idle",saveInFlight=false,revision=0;
 let travelUploadInFlight=false,travelUploadReport=null,driveChoice="supabase",driveState={configured:false,accounts:[]},driveLoaded=false,driveBusy=false,driveBytes=null;
+let galleryBrowserKey="",previewFailures=0;
 let pendingDrive=null,drivePopupCancel=null,stopDriveRelay=null;
 const root=document.getElementById("admin");
 if(typeof location!=="undefined"){
@@ -82,19 +84,23 @@ root.addEventListener("change",async e=>{
   const selectedDrive=type==="photo"&&driveChoice!=="supabase"?driveState.accounts.find(a=>a.id===driveChoice&&!a.needsReconnect):null;
   if(type==="photo"&&driveChoice!=="supabase"&&!selectedDrive){status("Connect or reconnect the selected Google account first.","error");input.value="";return}
   if(selectedDrive&&!confirm("Upload "+files.length+" selected file(s) to "+selectedDrive.email+" and share each as a public viewer link? Only select media intended for your public portfolio.")){input.value="";return}
-  travelUploadInFlight=true;driveBytes=null;
+  travelUploadInFlight=true;driveBytes=null;previewFailures=0;
   const controls=[...root.querySelectorAll("button,input[data-travel-upload],select[data-storage-provider]")].map(el=>[el,el.disabled]);
   for(const [el] of controls)el.disabled=true;
   try{
    const result=await runTravelUploadBatch(files,{
     kind:type,existingCount:target.photos.length,
     ...(selectedDrive?{prepare:prepareDriveFile}:{}),
-    upload:async file=>{if(selectedDrive)return directDriveUpload(file,{accountId:selectedDrive.id,albumId:target.id,api:(path,options)=>api(path,{...options,token}),onBytes:(uploaded,total)=>{driveBytes={name:file.name,uploaded,total};renderUploadReport()}});
+    upload:async file=>{if(selectedDrive){
+      const media=await directDriveUpload(file,{accountId:selectedDrive.id,albumId:target.id,api:(path,options)=>api(path,{...options,token}),onBytes:(uploaded,total)=>{driveBytes={name:file.name,uploaded,total};renderUploadReport()}});
+      try{driveBytes=null;status("Preparing fast gallery preview…","info");Object.assign(media,await uploadGalleryPreviews({api:(path,options)=>api(path,{...options,token}),albumId:target.id,media,file,browserKey:galleryBrowserKey}))}catch{previewFailures++}
+      return media;
+    }
     const form=new FormData();form.append("file",file);form.append("highlightId",target.id);form.append("type",type);return api("/travel/upload",{method:"POST",token,body:form,form:true})},
-    onSuccess:media=>{if(type==="cover"){target.cover=media.url;target.coverStoragePath=media.storagePath}else{target.photos.push({src:media.url,type:media.type,storagePath:media.storagePath||"",caption:"",...(media.provider==="drive"?{provider:"drive",driveAccountId:media.driveAccountId}:{})})}},
+    onSuccess:media=>{if(type==="cover"){target.cover=media.url;target.coverStoragePath=media.storagePath}else{target.photos.push({src:media.url,type:media.type,storagePath:media.storagePath||"",caption:"",...(media.provider==="drive"?{provider:"drive",driveAccountId:media.driveAccountId,preview:media.preview||"",thumb:media.thumb||"",previewPath:media.previewPath||"",thumbPath:media.thumbPath||""}:{})})}},
     onProgress:progress=>{travelUploadReport={...progress,inFlight:true};renderUploadReport();status(uploadSummary(travelUploadReport),"info")}
    });
-   travelUploadReport={...result,inFlight:false};
+   travelUploadReport={...result,inFlight:false,previewFailures};
    status(uploadSummary(travelUploadReport),result.failed.length?"error":"success");
   }finally{
    travelUploadInFlight=false;driveBytes=null;
@@ -105,7 +111,7 @@ root.addEventListener("change",async e=>{
 });
 function uploadSummary(report){
  if(report.inFlight)return `Uploading: ${report.processed}/${report.total} processed · ${report.succeeded} uploaded · ${report.failed.length} failed. Please keep this page open.`;
- return `${report.succeeded} of ${report.total} uploaded${report.failed.length?`; ${report.failed.length} failed`:""}. ${report.succeeded?"Save album to make the uploaded media visible.":"Review the failed files and try again."}`;
+ return `${report.succeeded} of ${report.total} uploaded${report.failed.length?`; ${report.failed.length} failed`:""}. ${report.succeeded?"Save album to make the uploaded media visible.":"Review the failed files and try again."}${report.previewFailures?" "+report.previewFailures+" fast previews could not be generated. You can retry with Optimize gallery.":""}`;
 }
 function renderUploadReport(){
  const box=document.getElementById("travel-upload-report");if(!box)return;
@@ -138,10 +144,10 @@ function driveUploadControls(){
 function driveLinkControls(){
  return `<div class="drive-upload-choice"><label for="drive-link"><strong>Add existing Google Drive media</strong></label><input id="drive-link" type="url" placeholder="https://drive.google.com/file/d/…/view"><label for="drive-link-type">Media type</label><select id="drive-link-type"><option value="video">Video</option><option value="image">Photo</option></select><small class="muted">Share the individual file as Anyone with the link · Viewer in Google Drive first.</small><button class="btn secondary small" data-action="drive-add-link">Add Drive link</button></div>`;
 }
-async function loadTrips(){const result=await api("/travel/admin",{token});trips=Array.isArray(result.highlights)?result.highlights:[];renderTravelAdmin();}
+async function loadTrips(){const result=await api("/travel/admin",{token});trips=Array.isArray(result.highlights)?result.highlights:[];galleryBrowserKey=driveBrowserKey(result.driveBrowserKey);renderTravelAdmin();}
 function renderTravelAdmin(){const editor=document.getElementById("editor");if(!editor||active!=="travel")return;if(!editingTrip){
  editor.innerHTML='<div class="admin-editor-title"><h2>Travel albums</h2><button class="btn secondary small" data-action="add-trip">Add album</button></div><p>Existing albums remain intact. An album with zero valid media cannot crash the public site.</p><button class="btn secondary small" data-action="refresh-trips">Refresh albums</button>'+trips.map((t,i)=>`<div class="record"><h3>${esc(t.title)}</h3><p>${esc(t.location)} · ${esc(t.date)} · ${Array.isArray(t.photos)?t.photos.length:0} media</p><button class="btn secondary small" data-action="edit-trip" data-index="${i}">Edit album</button></div>`).join("");return}
- const t=editingTrip;editor.innerHTML=`<h2>${esc(t.title||"New album")}</h2><div class="admin-fields">${["title","location","date"].map(k=>`<div class="field"><label for="trip-${k}">${k[0].toUpperCase()+k.slice(1)}</label><input id="trip-${k}" data-trip-key="${k}" value="${esc(t[k])}" maxlength="150"></div>`).join("")}</div><div class="field"><label for="cover-file">Cover image</label>${safeUrl(t.cover)?`<img src="${esc(t.cover)}" alt="Current cover" width="180" height="100">`:""}<input id="cover-file" type="file" accept="image/*" data-travel-upload="cover"></div>${driveUploadControls()}<div class="field"><label for="photo-files">Add photos and videos</label><input id="photo-files" type="file" multiple accept="image/*,video/mp4,video/webm,video/quicktime" data-travel-upload="photo"><small class="muted">Compatible images can be resized or converted. For larger videos, choose a connected Drive account above.</small></div>${driveLinkControls()}<div id="travel-upload-report" class="alert" role="status" aria-live="polite" hidden></div><p><strong>${t.photos.length} media in this album</strong></p><div class="travel-admin-media">${t.photos.map((p,i)=>`<div class="media-row">${p.provider==="drive"&&driveReference(p.src)?`<p><strong>Google Drive · ${esc(p.type)}</strong><br><a href="${esc(driveReference(p.src).view)}" target="_blank" rel="noopener noreferrer">Open media</a></p>`:safeUrl(p.src)&&p.type!=="video"?`<img src="${esc(p.src)}" alt="Media ${i+1}" loading="lazy">`:"<p>Video or unavailable preview</p>"}<div class="field"><label for="caption-${i}">Caption</label><input id="caption-${i}" data-caption="${i}" value="${esc(p.caption)}" maxlength="1000"></div>${p.provider!=="drive"&&p.type!=="video"&&safeUrl(p.src)?`<button type="button" class="btn secondary small" data-action="use-cover" data-index="${i}">Use as cover</button>`:""}<button class="btn secondary small danger-btn" data-action="remove-media" data-index="${i}">Remove from album</button></div>`).join("")}</div><div class="admin-actions" style="margin-top:20px"><button class="btn primary" data-action="save-trip">Save album</button><button class="btn secondary" data-action="cancel-trip">Cancel</button>${t.existing?'<button class="btn secondary danger-btn" data-action="delete-trip">Remove album</button>':""}</div><p>Removing an album or media entry does not permanently erase stored files.</p>`;renderUploadReport();
+ const t=editingTrip,driveItems=t.photos.filter(p=>p.provider==="drive"&&driveReference(p.src)),pending=driveItems.filter(p=>!p.previewPath||!p.thumbPath);editor.innerHTML=`<h2>${esc(t.title||"New album")}</h2><div class="admin-fields">${["title","location","date"].map(k=>`<div class="field"><label for="trip-${k}">${k[0].toUpperCase()+k.slice(1)}</label><input id="trip-${k}" data-trip-key="${k}" value="${esc(t[k])}" maxlength="150"></div>`).join("")}</div><div class="field"><label for="cover-file">Cover image</label>${safeUrl(t.cover)?`<img src="${esc(t.cover)}" alt="Current cover" width="180" height="100">`:""}<input id="cover-file" type="file" accept="image/*" data-travel-upload="cover"></div>${driveUploadControls()}<div class="field"><label for="photo-files">Add photos and videos</label><input id="photo-files" type="file" multiple accept="image/*,video/mp4,video/webm,video/quicktime" data-travel-upload="photo"><small class="muted">Compatible images can be resized or converted. For larger videos, choose a connected Drive account above.</small></div>${driveLinkControls()}${driveItems.length?`<div class="drive-upload-choice"><strong>Fast gallery previews</strong><small>${driveItems.length-pending.length} of ${driveItems.length} optimized. Small public photo copies and video posters are stored in Supabase; originals stay in Drive.</small><button class="btn secondary small" data-action="optimize-gallery" ${pending.length&&galleryBrowserKey?"":"disabled"}>Optimize gallery${pending.length?" ("+pending.length+")":""}</button><div id="optimize-report" role="status" aria-live="polite"></div></div>`:""}<div id="travel-upload-report" class="alert" role="status" aria-live="polite" hidden></div><p><strong>${t.photos.length} media in this album</strong></p><div class="travel-admin-media">${t.photos.map((p,i)=>`<div class="media-row">${p.provider==="drive"&&driveReference(p.src)?`${safeUrl(p.thumb)?`<img src="${esc(p.thumb)}" alt="Media ${i+1}" loading="lazy">`:""}<p><strong>Google Drive · ${esc(p.type)}</strong><br><a href="${esc(driveReference(p.src).view)}" target="_blank" rel="noopener noreferrer">Open media</a></p>`:safeUrl(p.src)&&p.type!=="video"?`<img src="${esc(p.src)}" alt="Media ${i+1}" loading="lazy">`:"<p>Video or unavailable preview</p>"}<div class="field"><label for="caption-${i}">Caption</label><input id="caption-${i}" data-caption="${i}" value="${esc(p.caption)}" maxlength="1000"></div>${p.provider!=="drive"&&p.type!=="video"&&safeUrl(p.src)?`<button type="button" class="btn secondary small" data-action="use-cover" data-index="${i}">Use as cover</button>`:""}<button class="btn secondary small danger-btn" data-action="remove-media" data-index="${i}">Remove from album</button></div>`).join("")}</div><div class="admin-actions" style="margin-top:20px"><button class="btn primary" data-action="save-trip">Save album</button><button class="btn secondary" data-action="cancel-trip">Cancel</button>${t.existing?'<button class="btn secondary danger-btn" data-action="delete-trip">Remove album</button>':""}</div><p>Removing an album or media entry does not permanently erase stored files.</p>`;renderUploadReport();
 }
 function setBusy(b,value){if(b)b.disabled=value}
 root.addEventListener("click",async e=>{
@@ -160,6 +166,24 @@ root.addEventListener("click",async e=>{
  if(action==="cancel-trip"){if(confirm("Discard unsaved album edits?")){editingTrip=null;travelUploadReport=null;renderTravelAdmin()}return}
  if(action==="use-cover"){const photo=editingTrip?.photos[index];if(!photo||photo.type==="video"||photo.provider==="drive")return;editingTrip.cover=photo.src;editingTrip.coverStoragePath=photo.storagePath||"";renderTravelAdmin();status("Cover selected. Save the album to update its public highlight.","success");return}
  if(action==="remove-media"){editingTrip.photos.splice(index,1);renderTravelAdmin();return}
+ if(action==="optimize-gallery"){
+  const t=editingTrip;if(!t||!galleryBrowserKey)return;
+  const items=t.photos.filter(p=>p.provider==="drive"&&driveReference(p.src)&&(!p.previewPath||!p.thumbPath));
+  if(!items.length)return;
+  if(!confirm("Generate small public web previews for "+items.length+" Drive media items? Originals remain in Drive. Then select Save album to publish the optimized gallery."))return;
+  travelUploadInFlight=true;
+  const controls=[...root.querySelectorAll("button,input,select,textarea")].map(el=>[el,el.disabled]);for(const [el] of controls)el.disabled=true;
+  let count=0,failed=0;
+  const report=()=>{const box=document.getElementById("optimize-report");if(box)box.textContent="Optimizing "+(count+failed)+"/"+items.length+" · "+count+" ready · "+failed+" failed. Keep this page open."};
+  report();
+  try{
+   for(const media of items){
+    try{Object.assign(media,await uploadGalleryPreviews({api:(path,options)=>api(path,{...options,token}),albumId:t.id,media,browserKey:galleryBrowserKey}));count++}catch{failed++}
+    report();
+   }
+  }finally{travelUploadInFlight=false;for(const [el,wasDisabled] of controls)el.disabled=wasDisabled;renderTravelAdmin();status(count+" fast previews created"+(failed?". "+failed+" could not be optimized; originals remain available.":".")+" Select Save album to publish.",failed?"error":"success");}
+  return;
+ }
  if(action==="drive-add-link"){
   if(!editingTrip)return;
   const ref=driveReference(document.getElementById("drive-link").value),type=document.getElementById("drive-link-type").value;
