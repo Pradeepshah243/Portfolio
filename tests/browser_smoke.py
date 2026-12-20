@@ -9,7 +9,7 @@ def api(route):
     if 'media.example.test' in url: return route.fulfill(status=200,content_type='image/webp',body=photo)
     if '/portfolio/content' in url: return route.fulfill(json={'success':True,'content':None})
     if '/travel/highlights' in url: return route.fulfill(json={'success':True,'highlights':[{'id':'empty','title':'Empty album','photos':[]},{'id':'example','title':'Example album','date':'2026','photos':[{'src':'https://media.example.test/a.webp','type':'image','caption':'First photo'},{'src':'https://media.example.test/b.webp','type':'image','caption':'Second photo'}]}]})
-    if '/auth/v1/token' in url:return route.fulfill(json={'access_token':'mock-session'})
+    if '/auth/v1/token' in url:return route.fulfill(json={'access_token':'mock-session','refresh_token':'mock-refresh','expires_in':3600})
     if '/portfolio/admin' in url:return route.fulfill(json={'success':True,'draft':None})
     if '/portfolio/draft' in url or '/portfolio/publish' in url:return route.fulfill(json={'success':True})
     if '/travel/admin' in url:return route.fulfill(json={'success':True,'highlights':[]})
