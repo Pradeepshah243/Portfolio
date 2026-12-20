@@ -19,7 +19,7 @@ with sync_playwright() as p:
             return req.fulfill(content_type="text/html", headers={"Cross-Origin-Opener-Policy":"same-origin"}, body=f'<script>setTimeout(()=>location.replace("{BASE}/admin.html?code=mock-code&state={STATE}"),100)</script>')
         if "/auth/v1/token" in url:
             auth_attempts.append(1)
-            return req.fulfill(json={"access_token":"mock-owner"})
+            return req.fulfill(json={"access_token":"mock-owner","refresh_token":"mock-refresh","expires_in":3600})
         if "/portfolio/admin" in url:
             return req.fulfill(json={"success":True,"draft":None})
         if "/drive/accounts" in url:
