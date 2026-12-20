@@ -13,19 +13,30 @@ async def main():
         page = await browser.new_page(viewport={"width": 1440, "height": 900})
         errors, requests = [], []
         saved, published, fail = None, None, False
+        refreshes = []
+        expired_once = False
         page.on("pageerror", lambda e: errors.append(str(e)))
 
         async def api(route):
-            nonlocal saved, published, fail
+            nonlocal saved, published, fail, expired_once
             url, method = route.request.url, route.request.method
             headers = {"access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,PUT,POST,OPTIONS"}
             if method == "OPTIONS":
                 return await route.fulfill(status=204, headers=headers)
             if "/auth/v1/token?" in url:
-                return await route.fulfill(json={"access_token": "mock-session"}, headers=headers)
+                if "grant_type=refresh_token" in url:
+                    assert route.request.post_data_json == {"refresh_token": "mock-refresh"}
+                    refreshes.append(1)
+                    return await route.fulfill(json={"access_token": "mock-renewed", "refresh_token": "mock-rotated", "expires_in": 3600}, headers=headers)
+                return await route.fulfill(json={"access_token": "mock-session", "refresh_token": "mock-refresh", "expires_in": 3600}, headers=headers)
             if "/portfolio/admin" in url:
                 return await route.fulfill(json={"success": True, "draft": saved, "published": published}, headers=headers)
             if "/portfolio/draft" in url:
+                if not expired_once:
+                    expired_once = True
+                    return await route.fulfill(status=401, json={"success": False, "message": "Authentication required."}, headers=headers)
+                if not requests:
+                    assert route.request.headers["authorization"] == "Bearer mock-renewed"
                 requests.append("draft")
                 await asyncio.sleep(0.7)
                 if fail:
@@ -56,7 +67,7 @@ async def main():
         await expect(status).to_have_text("Saving your private draft…")
         await expect(save).to_have_text("Draft saved ✓")
         await expect(status).to_have_text("Draft saved. Public content has not changed.")
-        assert saved and published is None and requests == ["draft"]
+        assert saved and published is None and requests == ["draft"] and len(refreshes) == 1
         await page.get_by_role("button", name="Profile & contact", exact=True).click()
         await page.locator("#profile-0-headline").fill("Mock updated headline")
         await expect(save).to_have_text("Save draft")
